@@ -16,11 +16,24 @@ Pour produire le binaire Windows, utiliser `cargo build --release --locked --man
 
 ## Utilisation
 
-Dans **Configuration**, saisir l’adresse et le port TCP d’Aurora et définir une position par ligne, par exemple `PARIS_APP = LFPG, LFPO, LFPB`. Une liste vide accepte tous les aéroports. Choisir la position dans le tableau pour afficher les vols au départ ou à destination des aéroports associés.
+Dans **Options**, renseigner les positions (par exemple `LFPG_TWR = LFPG`). Le serveur utilisé est [iATFM](http://panel.multiblock.fr:25585/fmp). Le tableau utilise les routes FMP catalogue, volume-info et flights. Il interroge les prévisions toutes les 30 secondes et vérifie chaque seconde les seuils d’impression en UTC.
 
-**Connecter** ouvre la connexion avec les paramètres enregistrés. **+ Simuler un vol** permet d’utiliser le tableau hors ligne. Les nouveaux strips rejoignent la colonne **Non traité**. Glisser un strip dans une case libre ou double-cliquer dessus pour changer sa largeur. Lorsque les huit cases de la colonne sont occupées, le tableau indique le nombre de vols en attente et les affiche à mesure que des places se libèrent.
+- **LOC** utilise les volumes aérodrome des codes OACI de la position. Les départs apparaissent dans PENDING OUTBOUNDS à ETD − 30 min et les arrivées dans PENDING INBOUNDS à ETA − 30 min. Un volume manquant est signalé en bas du tableau.
+- **APP** utilise le volume choisi dans la liste iATFM. Les vols apparaissent 30 minutes avant leur entrée prévue. Les départs des terrains de la position vont dans PENDING OUTBOUNDS, les autres vols, survols compris, dans PENDING INBOUNDS.
+- **Options** permet de saisir une ligne par colonne (trois maximum par page) et de séparer les BAY avec `|`. Garder les deux noms PENDING obligatoires. Glisser un strip dans une BAY ou entre deux strips de la même pile. Le trait turquoise indique la position de dépôt. Les strips restent au format large. Une barre de défilement horizontale apparaît si nécessaire. Les anciennes colonnes au-delà de la troisième sont regroupées dans celle-ci avec leurs BAY et leurs filtres. Les colonnes sont propres à chaque page, les déplacements à chaque position et volume. Le stockage local de WebView2 conserve ces choix. Les anciennes coordonnées de grille ne sont plus utilisées.
+- **Connecter Aurora** complète les strips prévus avec les informations de type, niveau et route. Aurora seul ne fournit pas les horaires iATFM. **+ Simuler** ajoute un vol de démonstration hors ligne.
 
-La version Rust relit directement `settings.json` et `layout.json` dans `%APPDATA%\IVAO Strip Board`, le dossier de la version Python. La disposition est réappliquée lorsque les indicatifs réapparaissent.
+### Approche et strips français
+
+La sélection APP retient les volumes terminaux avec secteurs, hors restrictions de niveau et tours identifiées par TWR ou TOWER. Le catalogue ne fournit pas de marqueur APP exclusif.
+
+Dans les options APP, préfixer une ligne par `[OKIPA, BANOX]` pour trier les vols qui passent par l’un de ces points. Le tableau compare les noms complets de la route et du profil ETFMS. La première colonne correspondante reçoit le strip dans sa BAY Pending ou sa première BAY. Les déplacements manuels priment. Conserver une colonne sans filtre pour voir aussi les vols sans correspondance.
+
+Les strips utilisent Sometype Mono, police des modèles du dépôt, livrée sous licence OFL. Le tableau affiche l’heure de départ du plan IVAO en UTC et le sillage de l’appareil. Les quatre premiers points (quatre derniers en arrivée) se lisent de droite à gauche. Le profil ETFMS ne distingue pas les procédures. Seuls les points nommés dans la route déposée sont retenus, ce qui exclut également les points intermédiaires implicites des voies aériennes.
+
+Le code SSR observé figure à droite de l’indicatif. Un clic demande un nouveau code à IVAO pour le terrain de la position (départ prioritaire). Configurer la variable d’environnement `IVAO_API_KEY` ou `IVAO_ACCESS_TOKEN` avant le lancement. Un clic droit permet la saisie manuelle ou le retour au code observé en vidant le champ. Le code demandé est partagé entre LOC et APP pour le même vol, sans modification du transpondeur du pilote.
+
+ Cliquer sur une estimée ou une case horaire pour inscrire l’heure UTC réelle soulignée. Le clic droit efface cette saisie. Les heures de transit utilisent entrée, contact, sortie et transfert. Le régime I, V ou S, la turbulence de sillage, la coordination, le cap ou point, le niveau autorisé, l’ATIS, le parking, la fréquence et la piste se saisissent en cliquant sur leur case. Les annotations restent locales à la position et au volume.
 
 ## Protocole Aurora
 

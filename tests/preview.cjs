@@ -1,0 +1,65 @@
+const {chromium}=require("playwright"), fs=require("fs");
+(async()=>{
+const browser=await chromium.launch({channel:"chrome",headless:true});
+try {
+const p=await browser.newPage({viewport:{width:1180,height:670}});
+p.setDefaultTimeout(4000);
+p.on("pageerror",console.error);
+await p.route("http://localhost/**",r=>{
+const f=r.request().url().split("/").pop()||"index.html";
+return r.fulfill({body:fs.readFileSync("ui/"+f),contentType:f.endsWith("html")?"text/html":f.endsWith("css")?"text/css":"text/javascript"});
+});
+await p.addInitScript(()=>window.__TAURI__={event:{listen:()=>{}},core:{invoke:async(cmd,args)=>{
+if(cmd==="load_board")return [{positions:[{name:"LFPG_TWR",airports:["LFPG"]}],selected_position:"LFPG_TWR",host:"localhost",port:11300}];
+if(cmd==="ivao_plans")return {AFR123:{departure:"LFPG",arrival:"EGLL",aircraft:"A320",wake:"M",departureTime:41100,route:"DCT OKIPA"}};
+if(cmd==="request_ssr")return "0712";
+if(cmd!=="forecast")return;
+if(args.endpoint==="catalogue")return {rows:[{positionId:"LFPG",airportIds:["LFPG"]},{positionId:"LFPAPP",terminalVolume:true,sectorCount:1}]};
+if(args.endpoint==="profile")return {flight:{flightRules:"I",route:"DCT OKIPA",departure:"LFPG",arrival:"EGLL"},sampledAt:new Date().toISOString(),points:[{name:"OKIPA",minuteOffset:8}]};
+if(args.endpoint==="volume-info")return {departure:["LFPG"],arrival:["LFPG"]};
+return {sampledAt:new Date().toISOString(),rows:[{volumeAircraftLogs:[{callsign:"AFR123",flightKey:"AFR123-TEST",departureId:"LFPG",arrivalId:"EGLL",entryMinuteOffset:20}]}]};
+}}});
+await p.goto("http://localhost/");
+await p.waitForSelector(".wake:has-text('A320/M')");
+await p.click(".code");await p.waitForSelector(".code:has-text('0712')");
+await p.click(".rule"); await p.fill("#entry","V"); await p.click("#edit .primary");
+await p.waitForSelector(".vfr");
+await p.waitForSelector(".vfr .transfer");
+if (await p.locator(".column").count() !== 3) throw Error("Disposition LOC");
+if ((await p.locator(".strip").boundingBox()).width < 540) throw Error("Strip trop étroit");
+await p.locator(".strip").dragTo(p.locator("section").filter({hasText:"RUNWAY"}));
+await p.click("#sync");
+await p.waitForSelector("section:has-text('RUNWAY') .strip");
+await p.click("#APP");
+if (await p.locator("#volume option[value=LFPG]").count()) throw Error("Volume aérodrome en APP");
+await p.selectOption("#volume","LFPAPP");
+await p.waitForSelector(".strip .estimate:has-text('1125')");
+await p.waitForSelector(".code:has-text('0712')");
+await p.click("#config");
+await p.fill("#columns","PENDING OUTBOUNDS | PENDING INBOUNDS\n[OKIPA, BANOX] FINAL");
+await p.click(".primary");
+await p.waitForSelector("section:has-text('FINAL') .strip");
+await p.locator(".points button").first().click();
+await p.waitForSelector(".points .actual");
+await p.locator(".times button").first().click();
+await p.waitForSelector(".times .actual");
+await p.waitForSelector(".points .actual");
+await p.click("#LOC");
+await p.waitForSelector("section:has-text('RUNWAY') .strip");
+await p.click("#config");await p.fill("#columns","PENDING OUTBOUNDS | RUNWAY\nPENDING INBOUNDS");
+await p.click(".primary");await p.waitForSelector("section:has-text('RUNWAY') .strip");
+const assert = require("node:assert/strict");
+for (let i=0;i<4;i++) await p.click("#simulate");
+const strip = id => p.locator(".strip").filter({hasText:id});
+const order = async () => p.locator("section:has-text('PENDING OUTBOUNDS') .strip b").allTextContents();
+await strip("SIM102").dragTo(strip("SIM103"),{targetPosition:{x:50,y:5}});
+assert.deepEqual(await order(),["SIM101","SIM102","SIM103"]);
+await strip("SIM103").dragTo(strip("SIM101"),{targetPosition:{x:50,y:5}});
+assert.deepEqual(await order(),["SIM103","SIM101","SIM102"]);
+await strip("SIM103").dragTo(strip("SIM101"),{targetPosition:{x:50,y:60}});
+await p.click("#sync");
+await p.waitForSelector("#feed:has-text('H')");
+assert.deepEqual(await order(),["SIM101","SIM103","SIM102"]);
+console.log(await p.locator(".column").count(),await p.locator("body").innerText());
+}finally{await browser.close()}
+})();

@@ -1,5 +1,7 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod aurora;
+mod iatfm;
+mod ivao;
 mod store;
 use std::sync::Mutex;
 use store::{Layout, Settings, Store};
@@ -48,6 +50,9 @@ fn main() {
         .manage(Store::profile().expect("Profil utilisateur"))
         .manage(Receiver::default())
         .invoke_handler(tauri::generate_handler![
+            iatfm::forecast,
+            ivao::ivao_plans,
+            ivao::request_ssr,
             load_board,
             save_settings,
             save_layout,

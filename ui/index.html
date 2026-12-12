@@ -1,13 +1,19 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IVAO Strip Board</title><link rel="stylesheet" href="style.css"><script type="module" src="app.mjs"></script></head>
-<body><header><h1>IVAO <span>Strip Board</span></h1><label>Position <select id="position"></select></label>
-<button id="connect" class="primary">Connecter</button><button id="config">Configuration</button><button id="simulate">+ Simuler un vol</button>
-<output id="status">Hors ligne</output></header>
-<main><div class="headings"><strong>Attente</strong><strong>Coordonné</strong><strong>Actif</strong><strong>Non traité</strong></div>
-<div id="board" aria-label="Tableau des strips"></div><footer><output id="notice"></output><output id="overflow"></output></footer></main>
-<dialog id="dialog"><form id="settings"><h2>Configuration</h2>
+<body><header><nav><button id="LOC">LOC</button><button id="APP">APP</button></nav>
+<label>Position <select id="position"></select></label>
+<label id="picker" hidden>Volume <select id="volume"><option value="">Choisir une approche</option></select></label>
+<button id="config">Options…</button><button id="connect">Connecter Aurora</button><button id="simulate">+ Simuler</button>
+<output id="status">Aurora hors ligne</output></header>
+<main id="board" aria-label="Tableau des strips"></main>
+<footer><span id="unit"></span><time id="clock"></time><button id="sync">↻ iATFM</button><output id="feed"></output><output id="ivao"></output><output id="notice"></output></footer><dialog id="dialog"><form id="settings"><h3 id="title"></h3>
+<label>Colonnes et BAY <small>Une colonne par ligne, trois maximum. Séparez les BAY de haut en bas par |</small>
+<small id="hint" hidden>APP · Exemple [OKIPA, BANOX] FINAL | ATTENTE. Premier filtre correspondant, sinon colonne sans filtre.</small>
+<textarea id="columns" rows="3" required></textarea></label>
+<button type="button" id="reset">Disposition par défaut</button>
+<small>iATFM · http://panel.multiblock.fr:25585/fmp</small>
 <label>Adresse Aurora<input id="host" required></label><label>Port TCP<input id="port" type="number" min="1" max="65535" required></label>
-<label>Positions <small>Une par ligne, au format NOM = LFPG, LFPO</small><textarea id="positions" rows="6" required></textarea></label>
+<label>Positions <small>Une par ligne, au format NOM = LFPG, LFPO</small><textarea id="positions" rows="3" required></textarea></label>
 <output id="error" role="alert"></output><div class="actions"><button type="button" id="cancel">Annuler</button><button class="primary">Enregistrer</button></div>
-</form></dialog></body></html>
+</form></dialog><dialog id="edit"><form method="dialog"><h3 id="fieldName"></h3><input id="entry" maxlength="60"><div class="actions"><button value="ok" class="primary">Valider</button><button value="cancel">Annuler</button></div></form></dialog></body></html>
