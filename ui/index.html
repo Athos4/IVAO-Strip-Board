@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IVAO Strip Board</title><link rel="stylesheet" href="style.css"><script type="module" src="app.mjs"></script></head>
+<body><header><h1>IVAO <span>Strip Board</span></h1><label>Position <select id="position"></select></label>
+<button id="connect" class="primary">Connecter</button><button id="config">Configuration</button><button id="simulate">+ Simuler un vol</button>
+<output id="status">Hors ligne</output></header>
+<main><div class="headings"><strong>Attente</strong><strong>Coordonné</strong><strong>Actif</strong><strong>Non traité</strong></div>
+<div id="board" aria-label="Tableau des strips"></div><footer><output id="notice"></output><output id="overflow"></output></footer></main>
+<dialog id="dialog"><form id="settings"><h2>Configuration</h2>
+<label>Adresse Aurora<input id="host" required></label><label>Port TCP<input id="port" type="number" min="1" max="65535" required></label>
+<label>Positions <small>Une par ligne, au format NOM = LFPG, LFPO</small><textarea id="positions" rows="6" required></textarea></label>
+<output id="error" role="alert"></output><div class="actions"><button type="button" id="cancel">Annuler</button><button class="primary">Enregistrer</button></div>
+</form></dialog></body></html>

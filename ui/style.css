@@ -1,0 +1,24 @@
+:root { color-scheme: dark; font: 14px "Segoe UI", sans-serif; background: #182128; color: #eef4f6; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 14px 20px; background: #24323b; }
+h1 { margin: 0 12px 0 0; font-size: 22px; }
+h1 span { font-weight: 400; } header label { display: flex; align-items: center; gap: 6px; }
+button, select, input, textarea { font: inherit; color: inherit; background: #293c46; border: 1px solid #5b6d77; border-radius: 4px; padding: 6px 10px; }
+button { cursor: pointer; } button:hover { filter: brightness(1.13); }
+.primary { background: #67c3d0; color: #12282c; border-color: transparent; font-weight: 600; }
+#status { margin-left: auto; max-width: 24em; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 16px 18px 5px; }
+.headings, #board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.headings { text-align: center; text-transform: uppercase; letter-spacing: .08em; color: #c1ced4; padding-bottom: 8px; }
+#board { flex: 1; min-height: 0; grid-template-rows: repeat(8, minmax(0, 1fr)); }
+.cell { border: 1px solid #43535d; border-radius: 3px; }
+.strip { z-index: 1; margin: 2px; background: #f4d77b; color: #172027; border: 1px solid #cfae56; border-left: 5px solid #c49a39; border-radius: 2px; padding: 2px 8px; text-align: left; cursor: grab; overflow: hidden; display: flex; flex-direction: column; justify-content: center; }
+.strip b { font: bold 16px Consolas, monospace; }
+.strip span, .strip small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; width: 100%; }
+footer { min-height: 21px; display:flex; justify-content:space-between; color: #ebcf84; }
+dialog { background: #24323b; color: inherit; border: 1px solid #617580; border-radius: 8px; width: 440px; padding: 22px; }
+dialog::backdrop { background: #10191dbb; } h2 { margin: 0 0 16px; }
+form label { display: grid; gap: 5px; margin-bottom: 12px; }
+.actions { display: flex; justify-content: end; gap: 8px; } #error { color: #ffc686; }
+textarea { resize: vertical; font-family: Consolas, monospace; }

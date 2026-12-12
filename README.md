@@ -1,50 +1,43 @@
 # IVAO Strip Board
 
-Petit tableau de strips de bureau pour Windows, inspiré des tableaux français et
-alimenté par l'interface TCP « third party » d'Aurora.
+Tableau de strips pour Windows. Tauri 2 embarque une interface HTML, CSS et JavaScript. Le backend Rust lit le flux TCP d’Aurora avec Tokio et enregistre la configuration et les placements.
 
-## Fonctionnalités
+## Lancer sous Windows
 
-- grille de **4 colonnes × 8 lignes** ;
-- arrivée automatique des strips non traités dans la quatrième colonne ;
-- glisser-déposer dans une case et double-clic permettant d'occuper une ou deux colonnes ;
-- filtrage par position contrôlée et par liste d'aéroports ;
-- sauvegarde de la configuration et de la disposition dans le profil utilisateur ;
-- connexion TCP asynchrone et simulateur intégré pour tester sans Aurora.
+Installer Rust stable avec la cible MSVC, les outils de compilation Visual Studio pour C++ et le runtime Microsoft Edge WebView2. Voir les [prérequis Tauri pour Windows](https://v2.tauri.app/start/prerequisites/).
 
-## Lancer
-
-Python 3.11+ suffit (Tkinter est inclus dans l'installation Windows officielle).
-
-```bash
-python -m stripboard
-```
-
-Sous Windows, `run_stripboard.bat` permet aussi de lancer l'application sans
-terminal. Pour créer un exécutable autonome :
+Depuis la racine du dépôt, ouvrir `run_stripboard.bat` ou exécuter :
 
 ```powershell
-py -m pip install pyinstaller
-pyinstaller --noconsole --onefile --name IVAO-Strip-Board stripboard/__main__.py
+cargo run --locked --manifest-path src-tauri/Cargo.toml
 ```
 
-## Connexion Aurora
+Pour produire le binaire Windows, utiliser `cargo build --release --locked --manifest-path src-tauri/Cargo.toml`. Il se trouve dans `src-tauri/target/release/ivao-strip-board.exe`. Pour générer un installateur NSIS, installer la CLI avec `cargo install tauri-cli --version "^2" --locked` puis lancer `cargo tauri build` depuis la racine.
 
-Dans **Configuration**, renseigner l'adresse et le port exposés par le module
-third-party d'Aurora, puis associer chaque position à ses codes OACI (séparés par
-des virgules). L'adaptateur attend un objet JSON par ligne ; un strip ressemble à :
+## Utilisation
 
-```json
+Dans **Configuration**, saisir l’adresse et le port TCP d’Aurora et définir une position par ligne, par exemple `PARIS_APP = LFPG, LFPO, LFPB`. Une liste vide accepte tous les aéroports. Choisir la position dans le tableau pour afficher les vols au départ ou à destination des aéroports associés.
+
+**Connecter** ouvre la connexion avec les paramètres enregistrés. **+ Simuler un vol** permet d’utiliser le tableau hors ligne. Les nouveaux strips rejoignent la colonne **Non traité**. Glisser un strip dans une case libre ou double-cliquer dessus pour changer sa largeur. Lorsque les huit cases de la colonne sont occupées, le tableau indique le nombre de vols en attente et les affiche à mesure que des places se libèrent.
+
+La version Rust relit directement `settings.json` et `layout.json` dans `%APPDATA%\IVAO Strip Board`, le dossier de la version Python. La disposition est réappliquée lorsque les indicatifs réapparaissent.
+
+## Protocole Aurora
+
+L’adaptateur attend un objet JSON UTF-8 par ligne. Exemple de création ou de mise à jour suivi d’une suppression :
+
+```jsonl
 {"type":"strip","callsign":"AFR123","departure":"LFPG","arrival":"LFPO","aircraft":"A320","route":"OKIPA DCT","level":"FL120"}
+{"type":"delete","callsign":"AFR123"}
 ```
 
-`type: "delete"` avec un `callsign` retire un vol. Les champs usuels `dep`,
-`dest`, `adep`, `ades`, `flight_level` et `assigned_level` sont également
-acceptés. Cette couche est isolée dans `stripboard/aurora.py` afin de pouvoir
-adapter facilement le mapping à la version exacte de l'interface Aurora.
+Le décodage et les alias de champs se trouvent dans `src-tauri/src/aurora.rs`, la persistance dans `store.rs` et les commandes Tauri dans `main.rs`. L’interface et les règles de placement sont dans `ui/`.
 
 ## Tests
 
-```bash
-python -m unittest discover -s tests -v
+```powershell
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+node --test tests/board.test.mjs
 ```
+
+Node.js sert uniquement aux tests du tableau.

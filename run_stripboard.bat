@@ -1,3 +1,4 @@
 @echo off
 cd /d "%~dp0"
-py -m stripboard
+cargo run --locked --manifest-path src-tauri/Cargo.toml
+if errorlevel 1 pause
