@@ -1,6 +1,7 @@
 export const inbound = "PENDING INBOUNDS", outbound = "PENDING OUTBOUNDS";
 export const defaults = {
-  LOC: [["OFF FREQ", inbound], ["LOCAL", "INBOUND", "CIRCUIT"], [outbound, "TAXI / APRON", "RUNWAY"]],
+  SOL: [["EVL"], ["ROULAGE", "REPOUSSAGE"], ["IFR CLAIRÉ"]],
+  LOC: [["VFR LOC", "DEP TRANSFERT"], [inbound, "RUNWAY"], [outbound]],
   APP: [[inbound, "INBOUND"], ["APPROACH", "FINAL", "TRANSIT"], [outbound, "DEPARTURE", "OFF FREQ"]]
 };
 
@@ -8,7 +9,7 @@ export const maxColumns = 3;
 
 export function migrateColumns(prefs) {
   let changed = false;
-  for (const page of ["LOC","APP"]) {
+  for (const page of Object.keys(defaults)) {
     if (!(prefs[page]?.length > maxColumns)) continue;
     const start = maxColumns - 1;
     prefs[page].splice(start,Infinity,prefs[page].slice(start).flat());
@@ -20,12 +21,14 @@ export function migrateColumns(prefs) {
   return changed;
 }
 
-export function parseColumns(text) {
+export function parseColumns(text, ground=false) {
   const columns = text.trim().split("\n").map(line => line.split("|").map(s => s.trim().toUpperCase()));
   if (columns.length > maxColumns) throw Error("Trois colonnes maximum par page.");
   const names = columns.flat();
   if (names.includes("") || new Set(names).size !== names.length) throw Error("Chaque BAY doit avoir un nom unique et non vide.");
-  if (![inbound,outbound].every(n => names.includes(n))) throw Error("Conservez PENDING INBOUNDS et PENDING OUTBOUNDS.");
+  if (ground) {
+    if (!names.includes("EVL")) throw Error("Conservez la BAY EVL pour les arrivées et les départs.");
+  } else if (![inbound,outbound].every(n => names.includes(n))) throw Error("Conservez PENDING INBOUNDS et PENDING OUTBOUNDS.");
   return columns;
 }
 
@@ -94,7 +97,18 @@ export function approach(r) {
     !/TWR|\bTOWER\b/i.test([r.positionId,r.label,...(r.sectorIds || [])].join(" "));
 }
 
-export function parseLayout(text, app) {
+export async function approachVolumes(rows,airport,info) {
+  if (!/^[A-Z]{4}$/.test(airport || "")) return [];
+  const candidates = rows.filter(r=>r.positionId.startsWith(airport) && approach(r) &&
+    (!r.terminalAirportIds?.length || r.terminalAirportIds.includes(airport)));
+  const checked = await Promise.all(candidates.map(async row=>{
+    const {sectors} = await info(row.positionId);
+    return sectors?.some(name=>/\(ES\)\s*$/i.test(name)) ? row : null;
+  }));
+  return checked.filter(Boolean).sort((a,b)=>a.positionId.localeCompare(b.positionId));
+}
+
+export function parseLayout(text, app, ground=false) {
   const filters = [];
   const lines = text.trim().split("\n").map(line => {
     const group = app && line.match(/^\s*\[([^\]]+)\]\s*/);
@@ -104,7 +118,7 @@ export function parseLayout(text, app) {
     filters.push(fixes);
     return group ? line.slice(group[0].length) : line;
   });
-  return {layout:parseColumns(lines.join("\n")),filters};
+  return {layout:parseColumns(lines.join("\n"),ground),filters};
 }
 
 export function profile(data) {
@@ -112,7 +126,7 @@ export function profile(data) {
   const points = data.points.filter(p => p.name && Number.isFinite(p.minuteOffset)).map(p =>
     ({name:p.name,time:origin + p.minuteOffset*60000}));
   const {flightRules,level,aircraft,route,eobt,speed} = data.flight;
-  return {points,flightRules,level,aircraft,route,eobt,speed};
+  return {points,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround};
 }
 
 export function kind(s, airports) {

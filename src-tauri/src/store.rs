@@ -18,7 +18,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             host: "127.0.0.1".into(),
-            port: 11300,
+            port: 1130,
             selected_position: "PARIS_APP".into(),
             positions: vec![Position {
                 name: "PARIS_APP".into(),

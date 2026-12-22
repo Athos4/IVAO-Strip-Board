@@ -87,3 +87,45 @@ test("Quatre points hors procédures, ordre de lecture de droite à gauche",()=>
   assert.deepEqual(routePoints(s,"D").map(p=>p.name),["DDD","CCC","BBB","AAA"]);
   assert.deepEqual(routePoints(s,"A").map(p=>p.name),["FFF","EEE","DDD","CCC"]);
 });
+
+import {stationFor,levels,assignClearance,nearest,headings,speeds,runwayCount,runwayEnds} from "../ui/clearances.mjs";
+test("ATIS du terrain et couche de transition",()=>{
+  const station=stationFor("LFPN",[{id:"LFPN_TWR",lines:["TL FL075 TA 5000ft"]}]);
+  const options=levels(station);
+  assert.deepEqual(options.filter(x=>x.disabled).map(x=>x.label),["FL070","FL060"]);
+  for (const label of ["5000","FL075","FL080"]) assert.ok(options.some(x=>x.label===label && !x.disabled));
+  assert.deepEqual(levels(stationFor("LFBO",[])),[]);
+});
+test("Ancienne clairance atteinte ou interrompue",()=>{
+  const note={};
+  assignClearance(note,"level","4000",2500);
+  assignClearance(note,"level","FL070",3250);
+  assert.deepEqual(note.history.level.at(-1),{label:"4000",reached:false});
+  assignClearance(note,"level","FL090",6975);
+  assert.deepEqual(note.history.level.at(-1),{label:"FL070",reached:true});
+});
+test("Historique complet, y compris les anciennes annotations",()=>{
+  const note={level:"4000",previous:{label:"3000",reached:true}};
+  for (const key of ["heading","speed","level"]) {
+    for (const value of ["A","B","C","D"]) assignClearance(note,key,value);
+    assert.deepEqual(note.history[key].slice(-3).map(x=>x.label),["A","B","C"]);
+  }
+  assert.equal(note.history.level[0].reached,true);
+});
+test("Caps, vitesses et pistes physiques",()=>{
+  assert.equal(nearest(1),"360°");
+  assert.equal(nearest(228),"230°");
+  assert.equal(headings.length,72);
+  assert.equal(speeds.length,15);
+  assert.equal(runwayCount("LFPG"),4);
+  assert.deepEqual(runwayEnds("LFBO"),["14L","14R","32L","32R"]);
+});
+
+import {approachVolumes} from "../ui/board.mjs";
+test("Rennes exclut les autres terrains, les volumes en route et les volumes sans ES",async()=>{
+  const rows=["LFRN","LFRNCN","LFRNARR","LFRNGRP","LFBOGL"].map(positionId=>({
+    positionId,terminalVolume:positionId!=="LFRN",sectorCount:positionId==="LFRNARR"?0:1
+  }));
+  const result=await approachVolumes(rows,"LFRN",async id=>({sectors:id==="LFRNGRP"?["GROUP"]:["LFRNDD (ES)"]}));
+  assert.deepEqual(result.map(r=>r.positionId),["LFRNCN"]);
+});

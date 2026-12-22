@@ -42,10 +42,18 @@ pub async fn ivao_plans() -> Result<Value, String> {
                 "departure":f["departureId"],"arrival":f["arrivalId"],
                 "wake":f["aircraft"]["wakeTurbulence"],"departureTime":f["departureTime"],
                 "flightRules":f["flightRules"],"route":f["route"],"aircraft":f["aircraftId"],
-                "military":f["flightType"]=="M","code":squawk(&pilot["lastTrack"]["transponder"])
+                "ground":pilot["lastTrack"]["onGround"],"level":f["level"],"speed":f["speed"],"heading":pilot["lastTrack"]["heading"],"military":f["flightType"]=="M","code":squawk(&pilot["lastTrack"]["transponder"])
             }));
         }
-        Ok(Value::Object(result))
+        let mut stations = Vec::new();
+        if let Some(atcs)=data["clients"]["atcs"].as_array() {
+            for atc in atcs {
+                if atc["callsign"].is_string() {
+                    stations.push(json!({"id":atc["callsign"],"lines":atc["atis"]["lines"].as_array().cloned().unwrap_or_default(),"revision":atc["atis"]["revision"],"frequency":atc["atcSession"]["frequency"]}));
+                }
+            }
+        }
+        Ok(json!({"plans":result,"stations":stations}))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -90,7 +98,7 @@ mod tests {
     #[ignore = "Requires public IVAO tracker"]
     fn tracker_live() {
         let plans = tauri::async_runtime::block_on(ivao_plans()).unwrap();
-        assert!(plans
+        assert!(plans["plans"]
             .as_object()
             .unwrap()
             .values()

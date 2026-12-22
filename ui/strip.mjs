@@ -1,3 +1,4 @@
+import {openMenu,historyFor} from "./clearances.mjs";
 import {kind,hours,departureClock,routePoints,wakeCode} from "./board.mjs";
 
 const hhmm = ms => new Date(ms).toISOString().slice(11,16).replace(":","");
@@ -7,6 +8,7 @@ const labels = {heading:"Cap, point ou texte",code:"Transpondeur",level:"Niveau 
 export function draw(node,s,airports,notes,update,requestSSR) {
   const type = kind(s,airports);
   const rule = notes.rule || ({I:"I",Y:"I",V:"V",Z:"V",S:"S"}[s.flightRules?.[0]] || "?");
+  node.dataset.type=type;
   const vfr = rule === "V" || rule === "S";
   node.classList.toggle("vfr",vfr);
   function cell(parent,cls,value,title,action,tag="span") {
@@ -40,42 +42,81 @@ export function draw(node,s,airports,notes,update,requestSSR) {
       ()=>update(key,hhmm(Date.now())));
     const short = {"Mise en route":"MER","1er contact":"1er CT","Décollage":"Déc.","Atterrissage":"Att.","Roulage":"Roul.","Transfert":"TRF","Parking":"Park."};
     cell(n,"",estimate ? label : short[label] || label);
-    cell(n,"",recorded || estimate || "····");
+    if (estimate) {
+      const clock = cell(n,"passage");
+      const time = recorded || estimate;
+      cell(clock,"hour",time.slice(0,2));
+      cell(clock,"minute",time.slice(2));
+    } else cell(n,"",recorded || "····");
     n.oncontextmenu = e => { e.preventDefault(); update(key,""); };
+  }
+  function choice(parent,key,label) {
+    const n = cell(parent,key,notes[key] || label,labels[key] || "Vitesse autorisée",()=>openMenu(n,key,s,notes,update));
+    if (key!=="runway") {
+      n.classList.add("clearances");
+      n.replaceChildren();
+      for (const old of historyFor(notes,key)) {
+        cell(n,old.reached ? "ring reached" : "superseded",old.label);
+      }
+      const active=key==="level" && notes.level ? (notes.reached ? "ring reached" : "ring") : "current";
+      cell(n,active,notes[key] || label);
+    }
+    return n;
   }
   const identity = cell(node,"identity");
   field(identity,"rule","",type+rule);
-  cell(identity,"call",s.callsign,null,null,"b");
+  const call=cell(identity,"call",s.callsign,"Aurora · Assume / Release",()=>openMenu(call,"call",s,notes,update));
   const ssr = field(identity,"code",s.code || "SSR");
   const manual = ssr.onclick;
   ssr.title = "Demander un SSR IVAO · clic droit pour saisir ou effacer";
   ssr.oncontextmenu = e => { e.preventDefault(); manual(); };
   ssr.onclick = () => requestSSR(s,notes.rule || s.flightRules || rule,update);
-  field(identity,"wake","", [s.aircraft,notes.wake || wakeCode(s.wake)].filter(Boolean).join("/") || "TYPE");
+  const wake=field(identity,"wake","");
+  wake.replaceChildren();
+  cell(wake,"aircraft",s.aircraft || "TYPE");
+  cell(wake,"wtc",notes.wake || wakeCode(s.wake) || "—");
+  choice(identity,"speed","VIT");
   cell(identity,"pair",[s.departure,s.arrival].join(" "));
-  cell(identity,"estimate",departureClock(s),"ETD du plan de vol · UTC");
-  cell(identity,"plan",[s.speed,s.level].filter(Boolean).join(" "),"Vitesse et niveau prévus");
+  const level=String(s.level || "").replace(/^(FL|F)(?=\d)/i,"").split(/[ /]/)[0];
+  const eobt=s.eobt?.replace(":","") || departureClock(s);
+  cell(identity,"estimate",eobt+" "+level,"EOBT UTC · premier niveau de croisière");
+  cell(identity,"plan",s.speed,"Vitesse prévue");
   const route = cell(node,"routing");
   const points = cell(route,"points");
   for (const p of routePoints(s,type)) stamp(points,p.key,p.name,hhmm(p.time));
-  field(route,"coord","Coordination");
+  const coord=document.createElement("input");
+  coord.className="coord";
+  coord.placeholder="Coordination";
+  coord.value=notes.coord || "";
+  coord.maxLength=60;
+  coord.onkeydown=e=>{
+    if (e.key==="Escape") coord.value=notes.coord || "";
+    if (["Enter","Escape"].includes(e.key)) coord.blur();
+  };
+  coord.onfocus=()=>{node.draggable=false;};
+  coord.onblur=()=>{
+    node.draggable=true;
+    if (coord.value!==(notes.coord || "")) setTimeout(()=>update("coord",coord.value),0);
+  };
+  route.append(coord);
   const control = cell(node,"control");
-  field(control,"heading","CAP");
-  field(control,"level","ALT").classList.toggle("cleared",Boolean(notes.level));
-  field(control,"atis","ATIS");
-  field(control,"stand","PKG");
+  choice(control,"heading","CAP");
+  choice(control,"level","ALT");
+  field(control,"atis",s.transition.revision || "ATIS");
+  const stand=cell(control,"stand",notes.stand || "PKG","Postes · "+s.airport,()=>openMenu(stand,"stand",s,notes,update));
   const times = cell(node,"times");
-  for (const label of hours(type,rule)) {
+  const slots=s.page==="APP" && type==="D" ? ["","CTC","","Transfert"] : hours(type,rule);
+  for (const label of slots) {
     if (!label) cell(times,"blank");
     else if (label === "Transfert") {
       const transfer = cell(times,"transfer");
       stamp(transfer,"Transfert","Transfert");
-      field(transfer,"freq","Fréq.");
+      const freq=cell(transfer,"freq",notes.freq || s.nextFrequency || "Fréq.",notes.station ? "Transfert · "+notes.station : s.next ? "Next ATC Aurora · "+s.next : "Contrôleurs adjacents",()=>openMenu(freq,"freq",s,notes,update));
     } else stamp(times,label,label);
   }
   const end = cell(node,"end");
-  field(end,"runway","RWY");
-  const date = new Date().toISOString();
+  choice(end,"runway","RWY");
+  const date = s.stripDate || new Date().toISOString();
   cell(end,"date",[date.slice(8,10),date.slice(5,7),date.slice(2,4)].join("\n"));
   node.title = [s.callsign,s.route,s.speed,s.level,"ETD "+departureClock(s), ...routePoints(s,type).map(p=>p.name+" "+hhmm(p.time))].filter(Boolean).join(" · ");
 }

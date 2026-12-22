@@ -1,4 +1,4 @@
-﻿#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod aurora;
 mod iatfm;
 mod ivao;
@@ -45,11 +45,52 @@ fn connect(app: AppHandle, receiver: State<Receiver>, session: u32, host: String
         app, session, host, port,
     )));
 }
+#[cfg(windows)]
+fn play_wav() -> bool {
+    #[link(name = "winmm")]
+    extern "system" {
+        fn PlaySoundA(sound: *const u8, module: *mut std::ffi::c_void, flags: u32) -> i32;
+    }
+    const SND_MEMORY: u32 = 4;
+    const SND_NODEFAULT: u32 = 2;
+    static WAV: &[u8] = include_bytes!("../hor.wav");
+    // SAFETY: SND_MEMORY reads the embedded RIFF data, valid for the entire
+    // synchronous call. The module handle is unused for in-memory audio.
+    unsafe {
+        PlaySoundA(
+            WAV.as_ptr(),
+            std::ptr::null_mut(),
+            SND_MEMORY | SND_NODEFAULT,
+        ) != 0
+    }
+}
+
+#[tauri::command]
+async fn strip_sound() -> Result<(), String> {
+    #[cfg(windows)]
+    if tauri::async_runtime::spawn_blocking(play_wav)
+        .await
+        .map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+    Err("Lecture de hor.wav impossible".into())
+}
+
+#[cfg(all(test, windows))]
+#[test]
+#[ignore = "Joue le son sur la sortie audio Windows"]
+fn test_strip_sound() {
+    assert!(play_wav());
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(Store::profile().expect("Profil utilisateur"))
         .manage(Receiver::default())
         .invoke_handler(tauri::generate_handler![
+            strip_sound,
+            aurora::traffic_action,
             iatfm::forecast,
             ivao::ivao_plans,
             ivao::request_ssr,
