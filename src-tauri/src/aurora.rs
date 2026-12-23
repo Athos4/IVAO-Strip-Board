@@ -167,7 +167,7 @@ pub async fn traffic_action(
     .map_err(|_| "Aurora sans confirmation".to_string())?
 }
 
-pub async fn receive(app: AppHandle, session: u32, host: String, port: u16) {
+pub async fn receive(app: AppHandle, session: u32, host: String, port: u16, native: bool) {
     let send = |update| app.emit("aurora", (session, update));
     let read = async {
         let stream = timeout(
@@ -181,7 +181,7 @@ pub async fn receive(app: AppHandle, session: u32, host: String, port: u16) {
         let mut buffer = Vec::new();
         let mut next = Instant::now();
         let mut known = std::collections::BTreeSet::<String>::new();
-        let mut native = port == 1130;
+        let mut native = native;
         loop {
             let deadline = if native {
                 next

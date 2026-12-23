@@ -1,3 +1,5 @@
+import {setupSharing} from "./sharing.mjs";
+import {editor,resizeColumn} from "./editor.mjs";
 import {adjacent,resetClearance,stationFor,aerodrome,assignClearance,reached} from "./clearances.mjs";
 import {draw} from "./strip.mjs";
 import {defaults, migrateColumns, parseLayout, approachVolumes, profile, airportTargets, flights, distribute, inbound, outbound} from "./board.mjs";
@@ -6,8 +8,7 @@ const {invoke} = window.__TAURI__.core;
 const {listen} = window.__TAURI__.event;
 const el = id => document.getElementById(id);
 const notify = error => { el("notice").textContent = String(error); };
-const position = () => settings.positions.find(p => p.name === custom?.position) ||
-  settings.positions.find(p => p.name === settings.selected_position);
+const position = () => settings.positions.find(p => p.name === settings.selected_position);
 const prefs = JSON.parse(localStorage.getItem("board-v2") || "{}");
 const save = () => localStorage.setItem("board-v2", JSON.stringify(prefs));
 if (!prefs.groundLayout) {
@@ -22,13 +23,71 @@ const aurora = new Map(), demos = new Map();
 let settings, session = 0, page = "LOC", predictions = [], catalogue, targets, revision = 0;
 let dragging, timer, lastView;
 let custom = null;
-const pages = prefs.pages ??= [];
-const pagePrefs = () => custom || prefs;
+let pages, airportPrefs, resizing=false, retry, followed="";
+const pagePrefs = () => custom || airportPrefs;
+const airports = prefs.airports ??= {};
+function activate(code) {
+  settings.selected_position=code;
+  airportPrefs=airports[code] ??= {pages:[]};
+  pages=airportPrefs.pages;
+  document.querySelectorAll("nav [data-page]").forEach(b=>b.remove());
+  el("archivePage").options.length=4;
+  pages.forEach(addTab);
+  refreshPositions();
+  const selected=pages.find(p=>p.name===airportPrefs.last);
+  openPage(selected?.type || (Object.hasOwn(defaults,airportPrefs.last)?airportPrefs.last:"LOC"),selected || null);
+}
+function initProfiles() {
+  const codes=[...new Set([...settings.positions.flatMap(p=>p.airports),...Object.keys(airports)].filter(a=>/^[A-Z]{4}$/.test(a)))];
+  if (!codes.length) codes.push("LFPG");
+  const initial=position()?.airports[0];
+  for (const code of codes) {
+    if (airports[code]) {
+      migrateColumns(airports[code]);
+      for (const item of airports[code].pages) migrateColumns(item);
+      continue;
+    }
+    const items=structuredClone((prefs.pages || []).filter(item=>settings.positions.some(p=>p.name===item.position && p.airports.includes(code))));
+    for (const item of items) migrateColumns(item);
+    airports[code]=structuredClone({pages:items,SOL:prefs.SOL,LOC:prefs.LOC,APP:prefs.APP,filters:prefs.filters,volume:prefs.volume});
+  }
+  settings.positions=codes.map(name=>({name,airports:[name]}));
+  activate(codes.includes(prefs.active)?prefs.active:codes.includes(initial)?initial:codes[0]);
+}
+function followStation(station) {
+  const id=station.trim().toUpperCase();
+  if (!id) {followed="";return;}
+  if (id===followed || document.querySelector("dialog[open],.choices:popover-open") || resizing || dragging || document.activeElement?.classList.contains("coord")) return;
+  followed=id;
+  const code=settings.positions.find(p=>airports[p.name].alias===id)?.name || id.split("_")[0];
+  if (!airports[code] && /^[A-Z]{4}_(?:[A-Z0-9]+_)*(?:DEL|GND|TWR|APP|DEP|ATIS)$/.test(id)) {
+    settings.positions.push({name:code,airports:[code]});
+    airports[code]={pages:[]};
+  }
+  if (code!==controlled() && settings.positions.some(p=>p.name===code)) activate(code);
+}
+function connectionStatus(message) {
+  clearTimeout(retry);
+  const online=message==="Aurora connecté";
+  el("status").textContent=message;
+  el("connect").classList.toggle("online",online);
+  el("connect").title=message+" · Relancer";
+  if (!online) {
+    aurora.clear();controllers=[];ownStation="";followed="";
+    retry=setTimeout(connect,5000);
+  }
+}
+function connect() {
+  connectionStatus("Connexion…");
+  clearTimeout(retry);
+  const source=++session;
+  invoke("connect",{session:source,host:settings.host,port:settings.port,native:prefs.protocol!=="json"})
+    .catch(error=>{if(source===session) connectionStatus(String(error));});
+}
 const pageName = () => custom?.name || page;
 const scope = () => JSON.stringify([pageName(),position().name,page === "APP" && pagePrefs().volume]);
 const moves = () => prefs[scope()] ??= {};
 const columns = () => pagePrefs()[page] || defaults[page];
-const format = cols => cols.map(col => col.join(" | ")).join("\n");
 
 let stations = [], controllers = [], ownStation="";
 const pendingActions = new Set();
@@ -245,11 +304,11 @@ function card(s,bay) {
 function bay(name, cards) {
   const node = document.createElement("section");
   if (name==="RUNWAY") node.className="runway-bay";
+  node.dataset.bay=name;
   const heading = document.createElement("h2");
   const title = document.createElement("b");
   title.title = name;
-  title.textContent = page==="LOC" && name===inbound ? "ARRIVÉE" :
-    page==="LOC" && name===outbound ? "DÉPARTS" : name;
+  title.textContent = name;
   const count = document.createElement("span");
   count.textContent = cards.length;
   heading.append(title,count);
@@ -298,11 +357,11 @@ function bay(name, cards) {
 }
 
 function render() {
-  if (dragging || document.activeElement?.classList.contains("coord") || document.querySelector(".choices:popover-open")) return;
+  if (resizing || dragging || document.activeElement?.classList.contains("coord") || document.querySelector(".choices:popover-open")) return;
   const traffic = predictions.map(s => {
     const f = plans[s.callsign];
     if (f && f.departure === s.departure && f.arrival === s.arrival) {
-      s = {...s,...f,aircraft:f.aircraft || s.aircraft,route:f.route || s.route};
+      s = {...s,...f,filedLevel:f.level || "",filedRoute:f.route,aircraft:f.aircraft || s.aircraft,route:f.route || s.route};
     }
     const live = aurora.get(s.callsign);
     if (typeof live?.ground==="boolean") s={...s,ground:live.ground};
@@ -310,10 +369,10 @@ function render() {
     if (Number.isFinite(live?.heading)) s={...s,heading:live.heading};
     const p = profiles.get(s.callsign);
     if (p && Date.now()-p.loaded < 180000 && p.departure === s.departure && p.arrival === s.arrival) {
-      return {...s,points:p.points,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
+      return {...s,filedLevel:s.filedLevel || p.level || "",points:p.points,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
         aircraft:p.aircraft || s.aircraft,route:p.route || s.route,level:p.level || s.level};
     }
-    return live ? {...s,route:live.route || s.route,level:live.level || s.level,aircraft:live.aircraft || s.aircraft} : s;
+    return live ? {...s,filedLevel:s.filedLevel || live.level || "",route:live.route || s.route,level:live.level || s.level,aircraft:live.aircraft || s.aircraft} : s;
   });
   if (page==="APP") {
     for (let i=traffic.length-1;i>=0;i--) if (traffic[i].bay===outbound && traffic[i].ground!==false) traffic.splice(i,1);
@@ -331,8 +390,7 @@ function render() {
     const airport=aerodrome(position().airports,flight);
     flight.occupied=[...busy.get(airport)].filter(([,id])=>id!==flight.callsign).map(([g])=>g);
   }
-  const routed = page==="SOL" ? traffic.map(s=>({...s,bay:"EVL"})) : traffic;
-  const bays = distribute(columns(),routed,moves(),Date.now(),filters());
+  const bays = distribute(columns(),traffic,moves(),Date.now(),filters());
   available = new Set();
   for (const [name,cards] of bays) {
     bays.set(name,cards.filter(s=>{
@@ -350,11 +408,13 @@ function render() {
   board.replaceChildren(...columns().map((names,index) => {
     const col = document.createElement("div");
     col.className = "column";
-    const weights = {"OFF FREQ":[1,3],CIRCUIT:[3,2]};
-    const ratios = names.length === 2 && page === "LOC" && weights[names[0]];
-    col.style.gridTemplateRows = names.map((name,i) => name==="RUNWAY" ?
-      "calc(23px + var(--strip-height) + 2px)" : "minmax(99px,"+(ratios?.[i] || 1)+"fr)").join(" ");
+    if (names.includes("EVL")) col.dataset.evl="";
     col.append(...names.map(name => bay(name,bays.get(name))));
+    const heights=(pagePrefs().heights ??= {})[page] ??= [];
+    resizeColumn(col,names,heights[index] ??= [],active=>{
+      resizing=active;
+      if (!active) save();
+    });
     if (filters()[index]?.length) {
       const badge = document.createElement("small");
       badge.textContent = filters()[index].join(" / ");
@@ -454,7 +514,6 @@ function addTab(item) {
 }
 
 function setupPages() {
-  pages.forEach(addTab);
   el("addPage").onclick = () => {
     el("pageName").value = "";
     el("template").value = page;
@@ -471,8 +530,8 @@ function setupPages() {
       return;
     }
     const type = el("template").value;
-    const item = {name,type,position:position().name,[type]:structuredClone(prefs[type] || defaults[type])};
-    if (type==="APP") item.filters = structuredClone(prefs.filters || []);
+    const item = {name,type,position:position().name,[type]:structuredClone(airportPrefs[type] || defaults[type])};
+    if (type==="APP") item.filters = structuredClone(airportPrefs.filters || []);
     pages.push(item);
     try { save(); }
     catch (error) { pages.pop(); el("pageError").textContent=String(error); return; }
@@ -485,6 +544,10 @@ function setupPages() {
 function openPage(next = page, item = custom) {
   custom = item;
   page = next;
+  prefs.active=controlled();
+  airportPrefs.last=pageName();
+  save();
+  lastView=null;
   for (const tab of document.querySelectorAll("nav button:not(#addPage)")) {
     tab.setAttribute("aria-pressed",String((tab.dataset.page || tab.id) === pageName()));
   }
@@ -508,7 +571,7 @@ async function start() {
   setupArchive();
   setupPages();
   [settings] = await invoke("load_board");
-  refreshPositions();
+  initProfiles();
   el("volume").value = pagePrefs().volume || "";
   el("volume").onchange = () => {
     pagePrefs().volume = el("volume").value.trim().toUpperCase();
@@ -517,9 +580,7 @@ async function start() {
   };
   for (const name of Object.keys(defaults)) el(name).onclick = () => openPage(name,null);
   el("sync").onclick = () => { catalogue = targets = null; sync(); };
-  el("reset").onclick = () => { el("columns").value = format(defaults[page]); };
   const tick = () => { el("clock").textContent = utc(Date.now())+" Z"; render(); };
-  openPage();
   tick();
   setInterval(tick,1000);
   await listen("aurora", ({payload:[source,update]}) => {
@@ -528,10 +589,9 @@ async function start() {
       controllers=update.value.filter(v=>v.includes(":")).map(v=>{const [id,frequency]=v.split(":");return {id,frequency};});
       render();return;
     }
-    if (update.kind==="station") {ownStation=update.value;render();return;}
+    if (update.kind==="station") {ownStation=update.value;followStation(ownStation);render();return;}
     if (update.kind === "status") {
-      el("status").textContent = update.value;
-      if (!update.value.includes(" connecté")) {aurora.clear();controllers=[];ownStation="";}
+      connectionStatus(update.value);
       return;
     }
     if (update.kind === "delete") aurora.delete(update.value);
@@ -563,71 +623,66 @@ async function start() {
     render();
   };
 
-  el("connect").onclick = () => {
-    aurora.clear();
-    el("status").textContent = "Connexion…";
-    invoke("connect", {session: ++session, host: settings.host, port: settings.port}).catch(notify);
-  };
-  el("position").onchange = async () => {
-    const selector = el("position");
-    if (custom) {
-      custom.position = selector.value;
-      save();
-      openPage();
-      return;
-    }
-    selector.disabled = true;
-    const next = {...settings, selected_position: selector.value};
-    try {
-      await invoke("save_settings", {settings: next});
-      settings = next;
-      openPage();
-    } catch (error) { notify(error); selector.value = settings.selected_position; }
-    finally { selector.disabled = false; }
-  };
-  el("config").onclick = () => {
-    el("title").textContent = "Options "+pageName();
-    el("hint").hidden = page !== "APP";
-    el("columns").value = columns().map((col,i) =>
-      (filters()[i]?.length ? "["+filters()[i].join(", ")+"] " : "")+col.join(" | ")).join("\n");
-    el("transitions").value = Object.entries(prefs.transitions || {}).map(([a,t])=>a+" "+t.ta+" "+t.tl).join("\n");
-    el("host").value = settings.host;
-    el("port").value = settings.port;
-    el("positions").value = settings.positions.map(p => p.name + " = " + p.airports.join(", ")).join("\n");
-    el("error").textContent = "";
+  el("connect").onclick=connect;
+  connect();
+  void setupSharing({invoke,listen,notify}).catch(notify);
+  el("position").onchange=()=>activate(el("position").value);
+  let readLayout;
+  el("config").onclick=()=>{
+    el("title").textContent="Profil "+controlled()+" · "+pageName();
+    readLayout=editor(page,columns(),filters());
+    el("icao").value=controlled();
+    el("newAirport").onclick=()=>{
+      for (const id of ["icao","alias","ta","tl"]) el(id).value="";
+      el("icao").focus();
+    };
+    el("alias").value=airportPrefs.alias || "";
+    const transition=prefs.transitions?.[controlled()];
+    el("ta").value=transition?.ta || "";
+    el("tl").value=transition?.tl || "";
+    el("host").value=settings.host;
+    el("port").value=settings.port;
+    el("protocol").value=prefs.protocol || "native";
+    el("error").textContent="";
     el("dialog").showModal();
   };
-  el("cancel").onclick = () => el("dialog").close();
-  el("settings").onsubmit = async event => {
+  el("cancel").onclick=()=>el("dialog").close();
+  el("settings").onsubmit=async event=>{
     event.preventDefault();
     try {
-      const {layout,filters:groups} = parseLayout(el("columns").value,page === "APP",page === "SOL");
-      const transitions={};
-      for (const line of el("transitions").value.split("\n").filter(l=>l.trim())) {
-        const match=/^([A-Z]{4})\s+(\d{4,5})\s+(?:FL)?(\d{2,3})$/.exec(line.trim().toUpperCase());
-        if (!match || +match[2]<1000 || +match[2]>+match[3]*100 || +match[3]>600) throw Error("Transition attendue au format LFPG 5000 060");
-        transitions[match[1]]={ta:+match[2],tl:+match[3],source:"manuel"};
+      const code=el("icao").value.toUpperCase();
+      const create=code!==controlled();
+      if (create && airports[code]) throw Error("Sélectionnez ce profil dans la liste des aéroports.");
+      const alias=el("alias").value.trim().toUpperCase();
+      if (alias && Object.entries(airports).some(([id,p])=>id!==code && p.alias===alias))
+        throw Error("Indicatif déjà associé à un autre aéroport.");
+      const ta=+el("ta").value,tl=+el("tl").value;
+      if (!!ta!==!!tl || ta>tl*100) throw Error("Vérifiez la TA et le TL.");
+      const {layout,filters:groups}=parseLayout(readLayout(),page==="APP",page==="SOL");
+      const next={host:el("host").value.trim().replace(/^tcp:\/\//i,""),port:+el("port").value,
+        selected_position:code,positions:[...settings.positions]};
+      if (create) next.positions.push({name:code,airports:[code]});
+      const reconnect=next.host!==settings.host || next.port!==settings.port || el("protocol").value!==(prefs.protocol || "native");
+      await invoke("save_settings",{settings:next});
+      settings=next;
+      prefs.protocol=el("protocol").value;
+      prefs.transitions ??= {};
+      if (ta) prefs.transitions[code]={ta,tl,source:"manuel"};
+      else delete prefs.transitions[code];
+      const profile=airports[code] ??= {pages:[],last:pageName()};
+      profile.alias=alias;
+      let target=pagePrefs();
+      if (create) {
+        target=custom?{name:custom.name,type:page}:profile;
+        if (custom) profile.pages.push(target);
       }
-      const positions = el("positions").value.split("\n").filter(l => l.trim()).map(line => {
-        const match = /^\s*([^=]+?)\s*=([^=]*)$/.exec(line);
-        if (!match || !match[1].trim()) throw Error("Chaque position doit suivre le format NOM = LFPG, LFPO");
-        return {name: match[1].trim().toUpperCase(), airports: match[2].toUpperCase().split(",").map(c => c.trim()).filter(Boolean)};
-      });
-      if (!positions.length) throw Error("Ajoutez au moins une position");
-      if (new Set(positions.map(p => p.name)).size !== positions.length) throw Error("Les noms de position doivent être uniques");
-      const next = {host: el("host").value.trim(), port: Number(el("port").value), positions,
-        selected_position: positions.some(p => p.name === settings.selected_position) ? settings.selected_position : positions[0].name};
-      await invoke("save_settings", {settings: next});
-      settings = next;
-      prefs.transitions=transitions;
-      pagePrefs()[page] = layout;
-      if (page === "APP") pagePrefs().filters = groups;
-      save();
-      catalogue = null;
-      refreshPositions();
-      openPage();
+      if (JSON.stringify(layout)!==JSON.stringify(columns()) && target.heights) delete target.heights[page];
+      target[page]=layout;
+      if (page==="APP") target.filters=groups;
       el("dialog").close();
-    } catch (error) { el("error").textContent = String(error); }
+      activate(code);
+      if (reconnect) connect();
+    } catch(error) {el("error").textContent=String(error);}
   };
 }
 start().catch(notify);

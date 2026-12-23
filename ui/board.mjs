@@ -1,34 +1,67 @@
 export const inbound = "PENDING INBOUNDS", outbound = "PENDING OUTBOUNDS";
 export const defaults = {
   SOL: [["EVL"], ["ROULAGE", "REPOUSSAGE"], ["IFR CLAIRÉ"]],
-  LOC: [["VFR LOC", "DEP TRANSFERT"], [inbound, "RUNWAY"], [outbound]],
-  APP: [[inbound, "INBOUND"], ["APPROACH", "FINAL", "TRANSIT"], [outbound, "DEPARTURE", "OFF FREQ"]]
+  LOC: [["EVL"], ["VFR LOC", "DEP TRANSFERT"], ["RUNWAY"]],
+  APP: [["EVL"], ["INBOUND","APPROACH","FINAL"], ["TRANSIT","DEPARTURE","OFF FREQ"]]
 };
 
-export const maxColumns = 3;
+export const maxColumns = 4;
+export const maxBays = 5;
 
 export function migrateColumns(prefs) {
-  let changed = false;
-  for (const page of Object.keys(defaults)) {
-    if (!(prefs[page]?.length > maxColumns)) continue;
-    const start = maxColumns - 1;
-    prefs[page].splice(start,Infinity,prefs[page].slice(start).flat());
-    if (page === "APP" && prefs.filters) {
-      prefs.filters.splice(start,Infinity,[...new Set(prefs.filters.slice(start).flat())]);
+  let changed=false;
+  for (const type of Object.keys(defaults)) {
+    const old=prefs[type];
+    if (!old) continue;
+    const groups=[];
+    const layout=[];
+    const pending=["EVL",inbound,outbound];
+    const home=old.findIndex(col=>col.some(name=>pending.includes(name)));
+    old.forEach((col,i)=>{
+      const names=col.filter(n=>!pending.includes(n));
+      if (i===Math.max(home,0)) names.unshift("EVL");
+      while (names.length) {
+        layout.push(names.splice(0,maxBays));
+        groups.push(prefs.filters?.[i] || []);
+      }
+    });
+    while (layout.length>maxColumns) {
+      const extra=layout.pop(), fixes=groups.pop();
+      for (const name of extra) {
+        const i=layout.findIndex(c=>c.length<maxBays);
+        if (i<0) break;
+        layout[i].push(name);
+        groups[i]=[...new Set([...groups[i],...fixes])];
+      }
     }
-    changed = true;
+    if (JSON.stringify(old)!==JSON.stringify(layout)) {
+      prefs.previousLayouts ??= {};
+      prefs.previousLayouts[type]=old;
+      prefs[type]=layout;
+      if (prefs.heights) delete prefs.heights[type];
+      if (type==="APP") prefs.filters=groups;
+      changed=true;
+    }
   }
   return changed;
 }
 
+export function highestFiled(level,route) {
+  const values=[];
+  for (const m of String(level ?? "").toUpperCase().matchAll(/(?:^|[ /])(?:FL?|A)?(\d{1,3})(?=$|[ /])/g)) values.push(+m[1]);
+  for (const m of String(route || "").toUpperCase().matchAll(/(?:^|[ /])(?:[NK]\d{4}|M\d{3})?F(\d{3})(?=\s|$)/g)) values.push(+m[1]);
+  const top=Math.max(...values);
+  return top>0 ? "FL"+String(top).padStart(3,"0") : "";
+}
+
 export function parseColumns(text, ground=false) {
   const columns = text.trim().split("\n").map(line => line.split("|").map(s => s.trim().toUpperCase()));
-  if (columns.length > maxColumns) throw Error("Trois colonnes maximum par page.");
+  if (columns.length > maxColumns) throw Error("Quatre colonnes maximum par page.");
+  if (columns.some(c=>c.length>maxBays)) throw Error("Cinq BAY maximum par colonne.");
   const names = columns.flat();
   if (names.includes("") || new Set(names).size !== names.length) throw Error("Chaque BAY doit avoir un nom unique et non vide.");
-  if (ground) {
-    if (!names.includes("EVL")) throw Error("Conservez la BAY EVL pour les arrivées et les départs.");
-  } else if (![inbound,outbound].every(n => names.includes(n))) throw Error("Conservez PENDING INBOUNDS et PENDING OUTBOUNDS.");
+  if (!names.includes("EVL")) throw Error("Conservez la BAY EVL pour les arrivées et les départs.");
+  if (names.includes(inbound) || names.includes(outbound)) throw Error("Les vols en attente sont regroupés dans EVL.");
   return columns;
 }
 
@@ -65,7 +98,7 @@ export function flights(payload, target, airports) {
     const out = target.side ? target.side === "departure" : airports.includes(departure);
     return [{
       key: JSON.stringify([log.flightKey || [callsign,departure,arrival],target.side]),
-      flightKey:log.flightKey, callsign, departure, arrival, filed:log.departureTime, aircraft:log.aircraftId, route:log.route, level:log.entryFl,
+      flightKey:log.flightKey, callsign, departure, arrival, filed:log.departureTime, aircraft:log.aircraftId, route:log.route, level:log.entryFl, filedLevel:"",
       time:origin + entryMinuteOffset*60000, bay:out ? outbound : inbound,
       label:target.side ? (out ? "ETD" : "ETA") : "ENTRY"
     }];
@@ -82,10 +115,8 @@ export function distribute(columns, traffic, moves, now, filters = []) {
     const fixes = new Set((s.route || "").toUpperCase().split(/\s+/).map(token => token.split("/")[0]));
     for (const p of s.points || []) fixes.add(p.name.toUpperCase());
     const match = filters.findIndex(group => group.some(f => fixes.has(f)));
-    const home = columns.findIndex(col => col.includes(s.bay));
-    const fallback = filters[home]?.length ? columns.findIndex((_,i) => !filters[i]?.length) : home;
-    const dest = columns[match >= 0 ? match : fallback];
-    const name = bays.has(move?.bay) ? move.bay : dest?.includes(s.bay) ? s.bay : dest?.[0];
+    const previous = [inbound,outbound].includes(move?.bay) ? "EVL" : move?.bay;
+    const name = bays.has(previous) ? previous : columns[match]?.find(n=>n!=="RUNWAY") || "EVL";
     if (name) bays.get(name).push(s);
   }
   for (const cards of bays.values()) cards.sort((a,b) => (moves[a.key]?.order || 0)-(moves[b.key]?.order || 0));
@@ -165,7 +196,16 @@ export function routePoints(s,type) {
       seen.set(p.name,i+1);
       return {...p,key:"fix:"+p.name+":"+i};
     });
-  return (type === "A" ? fixes.slice(-4) : fixes.slice(0,4)).reverse();
+  const points=(type==="A"?fixes.slice(-4):fixes.slice(0,4)).reverse();
+  const airport=type==="A"?s.arrival:type==="D"?s.departure:null;
+  if (airport) {
+    const estimate=(s.points || []).find(p=>p.name===airport)?.time;
+    const time=estimate ?? (s.label===(type==="A"?"ETA":"ETD")?s.time:undefined);
+    const endpoint={name:airport,key:"airport:"+type+":"+airport,time};
+    if (type==="A") points.unshift(endpoint);
+    else points.push(endpoint);
+  }
+  return points;
 }
 
 export function wakeCode(raw) {

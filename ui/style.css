@@ -157,3 +157,28 @@ nav #addPage{font-size:18px;line-height:15px;min-width:28px;border:1px solid #60
 #newPage{width:360px}
 #pageError{color:#922100}
 #createPage button[type=button]+button{background:#194954;color:white}
+
+#connect{background:#a41620;color:white;border-radius:4px;font-weight:bold}
+#connect.online{background:#146439}
+#dialog{width:min(980px,96vw)}
+.fields,#columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}
+#columns fieldset{min-width:0;border:1px solid #aac3c7;background:#eff7f8}
+#columns legend{font-weight:bold}
+#columns fieldset div{display:flex;margin:6px 0}
+#settings input{width:100%;min-width:0}
+#columns input:read-only{background:#c9e6ea}
+#columns button{margin:2px}
+section{position:relative}
+.divider{position:absolute;top:-4px;left:0;right:0;height:8px;cursor:row-resize;touch-action:none;z-index:2}
+.divider:hover{background:#97e3ea99}
+
+.strip.selected{outline:3px solid #00e6ff;outline-offset:-3px}
+#link{font-family:monospace;width:100%}
+
+.remote .choices{z-index:10}
+.remote #access:not([hidden]){margin:auto;background:white;width:min(95vw,420px);padding:24px}
+.remote #access[hidden]{display:none}
+.remote #network{position:fixed;top:0;right:0;background:#9c1b22;color:white;padding:8px;z-index:30}
+.remote #board .strip{touch-action:none}
+.remote #board .stack{overscroll-behavior:contain}
+.strip .points:has(> :nth-child(5)) .stamp>span:first-child{font-size:1.55cqw}

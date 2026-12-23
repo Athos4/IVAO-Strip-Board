@@ -1,3 +1,4 @@
+import {highestFiled} from "./board.mjs";
 import {openMenu,historyFor} from "./clearances.mjs";
 import {kind,hours,departureClock,routePoints,wakeCode} from "./board.mjs";
 
@@ -80,10 +81,11 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   const level=String(s.level || "").replace(/^(FL|F)(?=\d)/i,"").split(/[ /]/)[0];
   const eobt=s.eobt?.replace(":","") || departureClock(s);
   cell(identity,"estimate",eobt+" "+level,"EOBT UTC · premier niveau de croisière");
-  cell(identity,"plan",s.speed,"Vitesse prévue");
+  cell(identity,"plan",highestFiled(s.filedLevel ?? s.level,s.filedRoute ?? s.route),"Niveau maximal déposé");
   const route = cell(node,"routing");
   const points = cell(route,"points");
-  for (const p of routePoints(s,type)) stamp(points,p.key,p.name,hhmm(p.time));
+  const routeCells=routePoints(s,type).map(p=>({...p,estimate:Number.isFinite(p.time)?hhmm(p.time):"----"}));
+  for (const p of routeCells) stamp(points,p.key,p.name,p.estimate);
   const coord=document.createElement("input");
   coord.className="coord";
   coord.placeholder="Coordination";
@@ -118,5 +120,5 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   choice(end,"runway","RWY");
   const date = s.stripDate || new Date().toISOString();
   cell(end,"date",[date.slice(8,10),date.slice(5,7),date.slice(2,4)].join("\n"));
-  node.title = [s.callsign,s.route,s.speed,s.level,"ETD "+departureClock(s), ...routePoints(s,type).map(p=>p.name+" "+hhmm(p.time))].filter(Boolean).join(" · ");
+  node.title = [s.callsign,s.route,s.speed,s.level,"ETD "+departureClock(s), ...routeCells.map(p=>p.name+" "+p.estimate)].filter(Boolean).join(" · ");
 }

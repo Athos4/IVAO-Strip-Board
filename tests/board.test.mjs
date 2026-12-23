@@ -15,19 +15,18 @@ test("LOC utilise les deux sens du volume aérodrome et respecte H-30 à minuit"
   const list = targets.flatMap(t => flights(payload,t,[]));
   assert.deepEqual(list.map(s => s.label),["ETD","ETA"]);
   const bays = distribute(defaults.LOC,list,{},now);
-  assert.equal(bays.get(outbound)[0].callsign,"A");
-  assert.equal(bays.get(inbound).length,0);
-  assert.equal(distribute(defaults.LOC,list,{},now+60000).get(inbound)[0].callsign,"B");
+  assert.deepEqual(bays.get("EVL").map(s=>s.callsign),["A"]);
+  assert.deepEqual(distribute(defaults.LOC,list,{},now+60000).get("EVL").map(s=>s.callsign),["A","B"]);
 });
 test("APP inclut les survols et conserve le déplacement manuel",() => {
   const list = flights(payload,{id:"PARIS"},["LFPG"]);
   assert.equal(list[2].label,"ENTRY");
   const moves = {[list[2].key]:{bay:"FINAL",order:1}};
   assert.equal(distribute(defaults.APP,list,moves,now).get("FINAL")[0].callsign,"C");
-  assert.equal(distribute(defaults.APP,list,{},now).get(inbound)[0].callsign,"C");
+  assert.equal(distribute(defaults.APP,list,{},now).get("EVL")[0].callsign,"C");
 });
 test("Colonnes libres et BAY obligatoires uniques",() => {
-  assert.equal(parseColumns(inbound+" | TAXI\n"+outbound).length,2);
+  assert.equal(parseColumns("EVL\nTAXI").length,2);
   assert.throws(()=>parseColumns(inbound));
   assert.throws(()=>parseColumns(inbound+"|"+outbound+"|"+inbound));
 });
@@ -41,7 +40,7 @@ test("APP exclut les volumes aérodrome, tour et en route",()=>{
   assert.ok(!approach({...terminal,terminalVolume:false}));
 });
 test("Filtres de route, correspondance exacte, profil et priorité manuelle",()=>{
-  const {layout,filters} = parseLayout("[OKIPA, BANOX] FINAL\n"+inbound+" | "+outbound,true);
+  const {layout,filters} = parseLayout("[OKIPA, BANOX] FINAL\nEVL",true);
   const a = {key:"a",bay:inbound,time:now,route:"DCT BANOX/N0400F230"};
   const b = {...a,key:"b",route:"BANOX1A"};
   const details = profile({flight:{},sampledAt:new Date(now).toISOString(),points:[{name:"OKIPA",minuteOffset:25}]});
@@ -49,8 +48,8 @@ test("Filtres de route, correspondance exacte, profil et priorité manuelle",()=
   const c = {...b,...details,key:"c"};
   const result = distribute(layout,[a,b,c],{},now,filters);
   assert.deepEqual(result.get("FINAL").map(s=>s.key),["a","c"]);
-  assert.deepEqual(result.get(inbound),[b]);
-  assert.deepEqual(distribute(layout,[a],{a:{bay:outbound}},now,filters).get(outbound),[a]);
+  assert.deepEqual(result.get("EVL"),[b]);
+  assert.deepEqual(distribute(layout,[a],{a:{bay:outbound}},now,filters).get("EVL"),[a]);
 });
 test("Heures de départ, d’arrivée et de circuit",()=>{
   assert.equal(hours("D","I")[0],"Roulage");
@@ -62,15 +61,24 @@ test("Heures de départ, d’arrivée et de circuit",()=>{
 });
 
 import {migrateColumns} from "../ui/board.mjs";
-test("Trois colonnes maximum, migration des BAY et des filtres APP",()=>{
-  assert.throws(()=>parseColumns([inbound,"A","B",outbound].join("\n")),/Trois/);
-  const old = {APP:[[inbound],["A"],["B"],[outbound]],filters:[[],[],["ABC"],["XYZ"]]};
+import {highestFiled} from "../ui/board.mjs";
+test("EVL commune, quatre colonnes et cinq BAY",()=>{
+  const text=["EVL","A","B","RUNWAY"].join("\n");
+  assert.equal(parseColumns(text).length,4);
+  assert.throws(()=>parseColumns(text+"\nC"),/Quatre/);
+  assert.throws(()=>parseColumns(text+"|C|D|E|F|G"),/Cinq/);
+  assert.throws(()=>parseColumns(inbound+"\n"+outbound),/EVL/);
+  const old={APP:[[inbound],["A"],["B"],[outbound]],filters:[[],[],["ABC"],["XYZ"]]};
   assert.ok(migrateColumns(old));
-  assert.deepEqual(old.APP,[[inbound],["A"],["B",outbound]]);
-  assert.deepEqual(old.filters,[[],[],["ABC","XYZ"]]);
+  assert.deepEqual(old.APP,[["EVL"],["A"],["B"]]);
   assert.ok(!migrateColumns(old));
-  for (const cols of Object.values(defaults)) assert.equal(cols.length,3);
 });
+test("Niveau déposé et changements de niveau",()=>{
+  assert.equal(highestFiled("FL330","OKIPA/N0420F370 DCT ABC/M080F350"),"FL370");
+  assert.equal(highestFiled(90,"N0380F080"),"FL090");
+  assert.equal(highestFiled("VFR","DCT"),"");
+});
+
 
 import {departureClock,routePoints,wakeCode} from "../ui/board.mjs";
 test("Heure déposée et turbulence IVAO",()=>{
@@ -84,8 +92,8 @@ test("Heure déposée et turbulence IVAO",()=>{
 test("Quatre points hors procédures, ordre de lecture de droite à gauche",()=>{
   const s = {departure:"LFPG",arrival:"EGLL",route:"LFPG PG1A AAA BBB/N0400F320 CCC DDD EEE FFF EGLL",
     points:"LFPG PG092 PG1A AAA BBB CCC DDD EEE FFF LL123 EGLL".split(" ").map((name,time)=>({name,time}))};
-  assert.deepEqual(routePoints(s,"D").map(p=>p.name),["DDD","CCC","BBB","AAA"]);
-  assert.deepEqual(routePoints(s,"A").map(p=>p.name),["FFF","EEE","DDD","CCC"]);
+  assert.deepEqual(routePoints(s,"D").map(p=>p.name),["DDD","CCC","BBB","AAA","LFPG"]);
+  assert.deepEqual(routePoints(s,"A").map(p=>p.name),["EGLL","FFF","EEE","DDD","CCC"]);
 });
 
 import {stationFor,levels,assignClearance,nearest,headings,speeds,runwayCount,runwayEnds} from "../ui/clearances.mjs";
@@ -128,4 +136,12 @@ test("Rennes exclut les autres terrains, les volumes en route et les volumes san
   }));
   const result=await approachVolumes(rows,"LFRN",async id=>({sectors:id==="LFRNGRP"?["GROUP"]:["LFRNDD (ES)"]}));
   assert.deepEqual(result.map(r=>r.positionId),["LFRNCN"]);
+});
+
+test("Aéroport sans profil ETFMS, horaire et survol",()=>{
+  const flight={departure:"LFPG",arrival:"EGLL",label:"ETA",time:now};
+  assert.equal(routePoints(flight,"A")[0].time,now);
+  assert.equal(routePoints(flight,"D")[0].name,"LFPG");
+  assert.equal(routePoints(flight,"D")[0].time,undefined);
+  assert.deepEqual(routePoints(flight,"T"),[]);
 });

@@ -2,32 +2,40 @@
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>IVAO Strip Board</title><link rel="stylesheet" href="style.css"><script type="module" src="app.mjs"></script></head>
 <body><header><nav><button id="SOL">SOL</button><button id="LOC">LOC</button><button id="APP">APP</button><button id="addPage" aria-label="Ajouter une page" title="Ajouter une page">+</button></nav>
-<label>Position <select id="position"></select></label>
+<label>Aéroport <select id="position"></select></label>
 <label id="picker" hidden>Volume <select id="volume"><option value="">Choisir une approche</option></select></label>
-<button id="config">Options…</button><button id="connect">Connecter Aurora</button><button id="simulate">+ Simuler</button>
+<button id="config">Profils</button><button id="connect">Aurora</button><button id="share">Partager</button><button id="simulate">+ Simuler</button>
 <output id="status">Aurora hors ligne</output></header>
 <main id="board" aria-label="Tableau des strips"></main>
 <footer><span id="unit"></span><time id="clock"></time><button id="sync">↻ iATFM</button><output id="feed"></output><output id="ivao"></output><output id="notice"></output><button id="trash" title="Déposer un strip ici · Ouvrir les archives de la session" aria-label="Archives de la session">
 <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button></footer>
+<dialog id="sharing"><form method="dialog"><h3>Tableau partagé</h3>
+Sur un réseau privé de confiance, ouvrez ce lien sur le second appareil. Toute personne disposant du lien peut piloter la session complète, y compris Aurora. Connexion HTTP non chiffrée.
+<label>Port TCP du réseau local<input id="webPort" type="number" min="1" max="65535" value="8080" required></label>
+<input id="link" readonly aria-label="Adresse de partage">
+<div class="actions"><button type="button" id="toggleShare">Démarrer le partage</button><button>Fermer</button></div>
+</form></dialog>
 <dialog id="newPage"><form id="createPage">
 <h3>Ajouter une page</h3>
 <label>Nom de la page<input id="pageName" maxlength="32" placeholder="Ex. Paris Est" required autofocus></label>
 <label>Modèle<select id="template"><option value="SOL">SOL — Sol</option><option value="LOC">LOC — Tour</option><option value="APP">APP — Approche</option></select></label>
-<small>La page reprend les colonnes du modèle. Tu pourras les modifier dans Options.</small>
+<small>La page reprend les colonnes du modèle. Tu pourras les modifier dans Profils.</small>
 <output id="pageError" role="alert"></output>
 <div class="actions"><button type="button" id="cancelPage">Annuler</button><button>Créer la page</button></div>
 </form></dialog>
 <dialog id="archive" aria-labelledby="archiveTitle">
 <header><h3 id="archiveTitle">Strips de la session</h3><button id="closeArchive">Fermer</button></header>
 <div class="archive-tools"><input id="findStrip" type="search" placeholder="Indicatif, terrain, BAY…" aria-label="Rechercher un strip"><select id="archivePage" aria-label="Page"><option value="">Toutes les pages</option><option>SOL</option><option>LOC</option><option>APP</option></select><label><input id="discardedOnly" type="checkbox"> Jetés uniquement</label><output id="total"></output></div>
-<div id="snapshots"></div></dialog><dialog id="dialog"><form id="settings"><h3 id="title"></h3>
-<label>Colonnes et BAY <small>Une colonne par ligne, trois maximum. Séparez les BAY de haut en bas par |</small>
-<small id="hint" hidden>APP · Exemple [OKIPA, BANOX] FINAL | ATTENTE. Premier filtre correspondant, sinon colonne sans filtre.</small>
-<textarea id="columns" rows="3" required></textarea></label>
-<button type="button" id="reset">Disposition par défaut</button>
-<small>iATFM · http://panel.multiblock.fr:25585/fmp</small>
-<label>TA et TL de secours si ATIS incomplet <small>Une ligne par terrain, par exemple LFPG 5000 060</small><textarea id="transitions" rows="2"></textarea></label>
-<label>Adresse Aurora<input id="host" required></label><label>Port TCP (natif 1130)<input id="port" type="number" min="1" max="65535" required></label>
-<label>Positions <small>Une par ligne, au format NOM = LFPG, LFPO</small><textarea id="positions" rows="3" required></textarea></label>
+<div id="snapshots"></div></dialog><dialog id="dialog"><form id="settings"><div class="actions"><h3 id="title" style="margin-right:auto"></h3><button type="button" id="newAirport">+ Aéroport</button></div>
+<div class="fields">
+<label>Aéroport OACI<input id="icao" required pattern="[A-Za-z]{4}" maxlength="4"></label>
+<label>Indicatif Aurora associé<input id="alias" placeholder="Ex. LFFF_CTR"></label>
+<label>TA (ft)<input id="ta" type="number" min="1000" max="60000"></label>
+<label>TL (FL)<input id="tl" type="number" min="10" max="600"></label></div>
+<small>Pour créer un profil, saisissez un nouveau code OACI. La page affichée sera copiée. TA et TL servent de secours à l’ATIS.</small>
+<div id="columns"></div>
+<div class="actions"><button type="button" id="more">+ Colonne</button><button type="button" id="reset">Disposition par défaut</button></div>
+<div class="fields"><label>Hôte Aurora (IP du PC)<input id="host" required></label><label>Port TCP<input id="port" type="number" min="1" max="65535" required></label>
+<label>Protocole<select id="protocol"><option value="native">Aurora</option><option value="json">JSON</option></select></label></div>
 <output id="error" role="alert"></output><div class="actions"><button type="button" id="cancel">Annuler</button><button class="primary">Enregistrer</button></div>
 </form></dialog><dialog id="edit"><form method="dialog"><h3 id="fieldName"></h3><input id="entry" maxlength="60"><div class="actions"><button value="ok" class="primary">Valider</button><button value="cancel">Annuler</button></div></form></dialog></body></html>
