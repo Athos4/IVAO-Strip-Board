@@ -1,4 +1,4 @@
-import {defaults,maxColumns,maxBays} from "./board.mjs";
+import {validateLayout,maxColumns,maxBays} from "./board.mjs";
 
 const el=id=>document.getElementById(id);
 function button(label,action) {
@@ -9,69 +9,69 @@ function button(label,action) {
   return b;
 }
 
-export function editor(type,columns,filters) {
-  let draft;
-  function reset(layout,groups=[]) {
-    draft=layout.map((names,i)=>({names:[...names],fixes:(groups[i] || []).join(", ")}));
-    paint();
-  }
+export function editor(columns) {
+  const draft=structuredClone(columns);
   function paint() {
     el("more").disabled=draft.length>=maxColumns;
     el("columns").replaceChildren(...draft.map((group,i)=>{
-      const {names}=group;
       const panel=document.createElement("fieldset");
       const title=document.createElement("legend");
-      const home=names.includes("EVL");
-      title.textContent=home?"EVL":"Colonne "+(i+1);
-      panel.append(title);
-      if (!home) panel.append(button("Retirer la colonne",()=>{draft.splice(i,1);paint();}));
-      if (type==="APP" && !home) {
-        const input=document.createElement("input");
-        input.placeholder="Points de route";
-        input.value=group.fixes;
-        input.oninput=()=>group.fixes=input.value;
-        panel.append(input);
-      }
-      names.forEach((name,j)=>{
+      title.textContent="Colonne "+(i+1);
+      const remove=button("×",()=>{draft.splice(i,1);paint();});
+      remove.title="Retirer la colonne "+(i+1);
+      remove.setAttribute("aria-label",remove.title);
+      panel.append(title,remove);
+      group.forEach((bay,j)=>{
         const row=document.createElement("div");
+        row.className="bay-fields";
+        const type=document.createElement("select");
+        type.setAttribute("aria-label","Type de BAY");
+        type.append(...["EVL","RWY","Libre"].map(t=>new Option(t,t)));
+        type.value=bay.type;
         const field=document.createElement("input");
         field.required=true;
-        field.value=name;
+        field.value=bay.name;
         field.placeholder="Nom de BAY";
-        field.pattern=/[^\|\[\]]+/.source;
-        field.oninput=()=>names[j]=field.value;
-        row.append(field);
-        if (name==="EVL") field.readOnly=true;
-        else row.append(button("×",()=>{names.splice(j,1);paint();}));
+        field.oninput=()=>bay.name=field.value;
+        type.onchange=()=>{
+          if (!bay.name || bay.name===bay.type) field.value=bay.name=type.value;
+          bay.type=type.value;
+        };
+        const filter=document.createElement("input");
+        filter.placeholder="Filtre facultatif";
+        filter.value=bay.filter;
+        filter.oninput=()=>bay.filter=filter.value;
+        const drop=button("×",()=>{group.splice(j,1);paint();});
+        drop.title="Retirer la BAY "+(j+1);
+        drop.setAttribute("aria-label",drop.title);
+        row.append(type,field,drop,filter);
         panel.append(row);
       });
-      if (names.length<maxBays) {
-        panel.append(button("+ BAY",()=>{names.push("");paint();}));
-        if (type!=="SOL" && !draft.some(g=>g.names.includes("RUNWAY")))
-          panel.append(button("+ RUNWAY",()=>{names.push("RUNWAY");paint();}));
-      }
+      if (group.length<maxBays) panel.append(button("+ BAY",()=>{
+        const first=!draft.flat().length;
+        group.push({type:first?"EVL":"Libre",name:first?"EVL":"",filter:""});
+        paint();
+      }));
       return panel;
     }));
   }
-  el("more").onclick=()=>{draft.push({names:[],fixes:""});paint();};
-  el("reset").onclick=()=>reset(defaults[type]);
-  reset(columns,filters);
-  return ()=>draft.map(({names,fixes})=>{
-    if (!names.length) throw Error("Ajoutez une BAY ou retirez la colonne vide.");
-    return (fixes.trim()?"["+fixes+"] ":"")+names.join("|");
-  }).join("\n");
+  el("more").onclick=()=>{draft.push([]);paint();};
+  el("reset").onclick=()=>{draft.length=0;paint();};
+  paint();
+  return ()=>validateLayout(draft.map(col=>col.map(b=>({...b,name:b.name.trim(),filter:b.filter.trim().toUpperCase()}))));
 }
 
-export function resizeColumn(col,names,weights,onDrag) {
+export function resizeColumn(col,types,weights,onDrag) {
   const rows=[...col.children];
   function apply() {
-    col.style.gridTemplateRows=names.map((name,i)=>name==="RUNWAY" ?
+    col.style.gridTemplateRows=types.map((name,i)=>name==="RWY" ?
       "calc(25px + var(--strip-height))" : "minmax(48px,"+(weights[i] || 1)+"fr)").join(" ");
   }
   apply();
   rows.forEach((row,i)=>{
-    const a=names[i-1]==="RUNWAY"?i-2:i-1;
-    if (a<0 || names[i]==="RUNWAY") return;
+    let a=i-1;
+    while (a>=0 && types[a]==="RWY") a--;
+    if (a<0 || types[i]==="RWY") return;
     const grip=document.createElement("div");
     grip.className="divider";
     grip.title="Ajuster les hauteurs";

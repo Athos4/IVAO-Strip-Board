@@ -76,6 +76,9 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   wake.replaceChildren();
   cell(wake,"aircraft",s.aircraft || "TYPE");
   cell(wake,"wtc",notes.wake || wakeCode(s.wake) || "—");
+  cell(identity,"fpl-id",String(s.fplId ?? "").replace(/\D/g,"").slice(-5),"FPL ID");
+  cell(identity,"phase",s.stripState || "EVL");
+  cell(identity,"printed",Number.isFinite(s.printed)?hhmm(s.printed):"","Impression UTC");
   choice(identity,"speed","VIT");
   cell(identity,"pair",[s.departure,s.arrival].join(" "));
   const level=String(s.level || "").replace(/^(FL|F)(?=\d)/i,"").split(/[ /]/)[0];
@@ -84,8 +87,15 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   cell(identity,"plan",highestFiled(s.filedLevel ?? s.level,s.filedRoute ?? s.route),"Niveau maximal déposé");
   const route = cell(node,"routing");
   const points = cell(route,"points");
-  const routeCells=routePoints(s,type).map(p=>({...p,estimate:Number.isFinite(p.time)?hhmm(p.time):"----"}));
-  for (const p of routeCells) stamp(points,p.key,p.name,p.estimate);
+  const routeCells=routePoints(s,type).map(p=>({...p,estimate:Number.isFinite(s.estimates?.[p.key] ?? p.time)?hhmm(s.estimates?.[p.key] ?? p.time):"----"}));
+  for (const p of routeCells) {
+    stamp(points,p.key,p.name,p.estimate);
+    if (typeof p.procedure==="string" && p.procedure) {
+      const button=points.lastElementChild;
+      button.title=p.procedure+" · "+button.title;
+      button.classList.add("procedure");
+    }
+  }
   const coord=document.createElement("input");
   coord.className="coord";
   coord.placeholder="Coordination";
@@ -104,10 +114,11 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   const control = cell(node,"control");
   choice(control,"heading","CAP");
   choice(control,"level","ALT");
-  field(control,"atis",s.transition.revision || "ATIS");
+  field(control,"atis",s.transition?.revision || "ATIS");
   const stand=cell(control,"stand",notes.stand || "PKG","Postes · "+s.airport,()=>openMenu(stand,"stand",s,notes,update));
   const times = cell(node,"times");
-  const slots=s.page==="APP" && type==="D" ? ["","CTC","","Transfert"] : hours(type,rule);
+  times.classList.toggle("app-only",!!s.appOnly);
+  const slots=s.appOnly ? ["CTC","Transfert"] : hours(type,rule);
   for (const label of slots) {
     if (!label) cell(times,"blank");
     else if (label === "Transfert") {
@@ -118,7 +129,7 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   }
   const end = cell(node,"end");
   choice(end,"runway","RWY");
-  const date = s.stripDate || new Date().toISOString();
+  const date = s.stripDate || new Date(s.printed ?? Date.now()).toISOString();
   cell(end,"date",[date.slice(8,10),date.slice(5,7),date.slice(2,4)].join("\n"));
   node.title = [s.callsign,s.route,s.speed,s.level,"ETD "+departureClock(s), ...routeCells.map(p=>p.name+" "+p.estimate)].filter(Boolean).join(" · ");
 }

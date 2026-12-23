@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {defaults, parseColumns, airportTargets, flights, distribute, inbound, outbound} from "../ui/board.mjs";
+import {migrateBoards, validateLayout, airportTargets, flights, distribute, inbound, outbound} from "../ui/board.mjs";
 
+const defaults={LOC:[[{name:"EVL",type:"EVL"}]],APP:[[{name:"EVL",type:"EVL"},{name:"FINAL",type:"Libre"}]]};
 const now = Date.parse("2026-12-12T23:40:00Z");
 const payload = {sampledAt:"2026-12-12T23:40:49Z",rows:[{volumeAircraftLogs:[
   {callsign:"A",departureId:"LFPG",arrivalId:"EGLL",entryMinuteOffset:30},
@@ -25,13 +26,21 @@ test("APP inclut les survols et conserve le déplacement manuel",() => {
   assert.equal(distribute(defaults.APP,list,moves,now).get("FINAL")[0].callsign,"C");
   assert.equal(distribute(defaults.APP,list,{},now).get("EVL")[0].callsign,"C");
 });
-test("Colonnes libres et BAY obligatoires uniques",() => {
-  assert.equal(parseColumns("EVL\nTAXI").length,2);
-  assert.throws(()=>parseColumns(inbound));
-  assert.throws(()=>parseColumns(inbound+"|"+outbound+"|"+inbound));
+test("Tableau vierge et BAY personnalisées",()=>{
+  assert.deepEqual(migrateBoards({})[0].layout,[]);
+  assert.throws(()=>validateLayout([[{name:"A"},{name:"a"}]]));
+  const layout=validateLayout([[{type:"EVL",name:"Nord",filter:"LFPGARR, MOPAR LORNI"},
+    {type:"EVL",name:"Sorties",filter:"LFPGDEP"},{type:"RWY",name:"26L"}]]);
+  const flights=["MOPAR","LORNI","MOPAR1A","DCT","MOPAR"].map((route,i)=>({
+    key:i,arrival:i===4?"LFBO":"LFPG",departure:i===3?"LFPG":"EGLL",route,time:now
+  }));
+  const result=distribute(layout,flights,{},now);
+  assert.deepEqual(result.get("Nord").map(f=>f.key),[0,1]);
+  assert.deepEqual(result.get("Sorties").map(f=>f.key),[3]);
+  assert.deepEqual(result.get("26L"),[]);
 });
 
-import {approach,parseLayout,profile,kind,hours} from "../ui/board.mjs";
+import {approach,profile,kind,hours} from "../ui/board.mjs";
 test("APP exclut les volumes aérodrome, tour et en route",()=>{
   const terminal = {terminalVolume:true,sectorCount:1,positionId:"LFBOGL"};
   assert.ok(approach(terminal));
@@ -40,16 +49,16 @@ test("APP exclut les volumes aérodrome, tour et en route",()=>{
   assert.ok(!approach({...terminal,terminalVolume:false}));
 });
 test("Filtres de route, correspondance exacte, profil et priorité manuelle",()=>{
-  const {layout,filters} = parseLayout("[OKIPA, BANOX] FINAL\nEVL",true);
+  const layout=[[{type:"Libre",name:"FINAL",filter:"OKIPA, BANOX"}],[{type:"EVL",name:"EVL"}]];
   const a = {key:"a",bay:inbound,time:now,route:"DCT BANOX/N0400F230"};
   const b = {...a,key:"b",route:"BANOX1A"};
   const details = profile({flight:{},sampledAt:new Date(now).toISOString(),points:[{name:"OKIPA",minuteOffset:25}]});
   assert.equal(new Date(details.points[0].time).toISOString(),"2026-12-13T00:05:00.000Z");
   const c = {...b,...details,key:"c"};
-  const result = distribute(layout,[a,b,c],{},now,filters);
+  const result = distribute(layout,[a,b,c],{},now);
   assert.deepEqual(result.get("FINAL").map(s=>s.key),["a","c"]);
   assert.deepEqual(result.get("EVL"),[b]);
-  assert.deepEqual(distribute(layout,[a],{a:{bay:outbound}},now,filters).get("EVL"),[a]);
+  assert.deepEqual(distribute(layout,[a],{a:{bay:outbound}},now).get("EVL"),[a]);
 });
 test("Heures de départ, d’arrivée et de circuit",()=>{
   assert.equal(hours("D","I")[0],"Roulage");
@@ -63,11 +72,10 @@ test("Heures de départ, d’arrivée et de circuit",()=>{
 import {migrateColumns} from "../ui/board.mjs";
 import {highestFiled} from "../ui/board.mjs";
 test("EVL commune, quatre colonnes et cinq BAY",()=>{
-  const text=["EVL","A","B","RUNWAY"].join("\n");
-  assert.equal(parseColumns(text).length,4);
-  assert.throws(()=>parseColumns(text+"\nC"),/Quatre/);
-  assert.throws(()=>parseColumns(text+"|C|D|E|F|G"),/Cinq/);
-  assert.throws(()=>parseColumns(inbound+"\n"+outbound),/EVL/);
+  const layout=["EVL","A","B","RUNWAY"].map(name=>[{name}]);
+  assert.equal(validateLayout(layout).length,4);
+  assert.throws(()=>validateLayout([...layout,[{name:"C"}]]),/Quatre/);
+  assert.throws(()=>validateLayout([Array(6).fill({name:"A"})]),/cinq/);
   const old={APP:[[inbound],["A"],["B"],[outbound]],filters:[[],[],["ABC"],["XYZ"]]};
   assert.ok(migrateColumns(old));
   assert.deepEqual(old.APP,[["EVL"],["A"],["B"]]);
@@ -89,11 +97,11 @@ test("Heure déposée et turbulence IVAO",()=>{
   assert.equal(wakeCode("J"),"J");
   assert.equal(wakeCode(null),"");
 });
-test("Quatre points hors procédures, ordre de lecture de droite à gauche",()=>{
+test("Points du profil avec procédures, ordre de lecture de droite à gauche",()=>{
   const s = {departure:"LFPG",arrival:"EGLL",route:"LFPG PG1A AAA BBB/N0400F320 CCC DDD EEE FFF EGLL",
     points:"LFPG PG092 PG1A AAA BBB CCC DDD EEE FFF LL123 EGLL".split(" ").map((name,time)=>({name,time}))};
-  assert.deepEqual(routePoints(s,"D").map(p=>p.name),["DDD","CCC","BBB","AAA","LFPG"]);
-  assert.deepEqual(routePoints(s,"A").map(p=>p.name),["EGLL","FFF","EEE","DDD","CCC"]);
+  assert.deepEqual(routePoints(s,"D").map(p=>p.name),["BBB","AAA","PG1A","PG092","LFPG"]);
+  assert.deepEqual(routePoints(s,"A").map(p=>p.name),["EGLL","LL123","FFF","EEE","DDD"]);
 });
 
 import {stationFor,levels,assignClearance,nearest,headings,speeds,runwayCount,runwayEnds} from "../ui/clearances.mjs";
@@ -144,4 +152,93 @@ test("Aéroport sans profil ETFMS, horaire et survol",()=>{
   assert.equal(routePoints(flight,"D")[0].name,"LFPG");
   assert.equal(routePoints(flight,"D")[0].time,undefined);
   assert.deepEqual(routePoints(flight,"T"),[]);
+});
+
+import {departureSids} from "../ui/clearances.mjs";
+import {planKey} from "../ui/board.mjs";
+test("SID par piste et premier point en route",()=>{
+  const flight={departure:"LFPG",route:"N0440F350 DCT AGOPA/N0420F320 DCT ERIXU"};
+  assert.deepEqual(departureSids(flight,"26R"),["AGOP7B","AGOP7E"]);
+  assert.deepEqual(departureSids(flight,"27L"),["AGOP7A","AGOP7D","AGOP7Z"]);
+  assert.deepEqual(departureSids(flight,""),[]);
+  assert.deepEqual(departureSids({...flight,route:"DCT XXXXX DCT AGOPA"},"26R"),[]);
+  assert.ok(departureSids({departure:"LFBO",route:"AMOLO"},"14L").includes("AMOL7A"));
+});
+test("FPL enrichi, révisé et remplacé dans la fenêtre H−30",()=>{
+  const history={},flight={key:"initial",callsign:"TST",departure:"LFPG",arrival:"EGLL",time:now+31*60000};
+  const plan={fplId:12345678,fplRevision:1,route:"AGOPA"};
+  assert.equal(planKey(history,flight),"initial");
+  assert.equal(planKey(history,flight,plan),"initial");
+  assert.equal(planKey(history,flight,{...plan,heading:360}),"initial");
+  const revised=planKey(history,flight,{...plan,fplRevision:2});
+  assert.notEqual(revised,"initial");
+  assert.equal(planKey(history,flight,{...plan,fplRevision:2}),revised);
+  const replaced=planKey(history,flight,{...plan,fplId:22345678});
+  assert.notEqual(replaced,revised);
+  assert.notEqual(planKey(history,flight,{...plan,fplId:22345678,route:"ERIXU"}),replaced);
+  const list=[{...flight,key:replaced}], moves={initial:{bay:"EVL"}};
+  assert.equal(distribute(defaults.LOC,list,moves,now).get("EVL").length,0);
+  assert.equal(distribute(defaults.LOC,list,moves,now+60000).get("EVL").length,1);
+});
+
+import {completedAtStartup} from "../ui/board.mjs";
+test("Sortie de volume et mouvements déjà terminés au démarrage",()=>{
+  assert.equal(completedAtStartup({label:"ENTRY",exitTime:now},now),true);
+  assert.equal(completedAtStartup({label:"ENTRY",exitTime:now+60000},now),false);
+  assert.equal(completedAtStartup({label:"ENTRY",exitTime:null,ground:false},now),false);
+  assert.equal(completedAtStartup({label:"ETA",ground:true,phase:"Boarding"},now),false);
+  assert.equal(completedAtStartup({label:"ETA",ground:true,phase:"On Blocks"},now),true);
+  assert.equal(completedAtStartup({label:"ETA",phase:"Landed"},now),true);
+  assert.equal(completedAtStartup({label:"ETD",ground:false},now),true);
+  assert.equal(completedAtStartup({label:"ETD",ground:true,phase:"Departing",actualDepartureTime:null},now),false);
+  assert.equal(completedAtStartup({label:"ETD",ground:true,actualDepartureTime:34560},now),true);
+});
+
+import {stripLifecycle} from "../ui/board.mjs";
+
+test("Arrival revises estimates only at H-5 and flashes once for five seconds",()=>{
+  const flight={time:1800000,label:"ETA",arrival:"LFPG",points:[{name:"MOPAR",time:1000}]};
+  const first=stripLifecycle(flight,"A",null,0);
+  flight.points[0].time=2000;
+  const before=stripLifecycle(flight,"A",first,1499999);
+  assert.equal(before.stripState,"EVL");
+  assert.equal(before.estimates["fix:MOPAR:0"],1000);
+  const act=stripLifecycle(flight,"A",before,1500000);
+  assert.equal(act.stripState,"ACT");
+  assert.equal(act.flashUntil,1505000);
+  flight.points[0].time=3000;
+  flight.time+=600000;
+  assert.deepEqual(stripLifecycle(flight,"A",act,1504999),act);
+  assert.equal(stripLifecycle(flight,"A",act,1505000).flashUntil,0);
+  assert.equal(act.estimates["fix:MOPAR:0"],2000);
+});
+
+test("Departure activates on movement and remains active after stopping",()=>{
+  const flight={ground:true,groundSpeed:0,time:0};
+  const waiting=stripLifecycle(flight,"D",null,1000);
+  assert.equal(waiting.stripState,"EVL");
+  const moving=stripLifecycle({...flight,groundSpeed:1},"D",waiting,2000);
+  assert.equal(moving.flashUntil,7000);
+  assert.equal(stripLifecycle(flight,"D",moving,3000).stripState,"ACT");
+});
+
+import {encodeAltitude,decodeAltitude,syncClearances} from "../ui/clearances.mjs";
+test("Aurora clearance round trips across transition altitude",()=>{
+  for (const [label,wire] of [["3000","030"],["5000","050"],["FL070","070"],["FL330","330"],["",""]]) {
+    assert.equal(encodeAltitude(label),wire);
+    assert.equal(decodeAltitude(wire,5000),label);
+  }
+  assert.equal(decodeAltitude("070",7000),"7000");
+  assert.throws(()=>encodeAltitude("3050"));
+});
+test("Aurora assignments are idempotent and only explicit blanks clear them",()=>{
+  const notes={};
+  const live={altitude:1700,clearances:{heading:"270",level:"030",speed:"210",stand:"G2"}};
+  assert.ok(syncClearances(notes,live,5000));
+  assert.deepEqual(notes,{heading:"270°",level:"3000",speed:"210",stand:"G2",reached:false});
+  assert.equal(syncClearances(notes,live,5000),false);
+  assert.equal(syncClearances(notes,{clearances:{level:null}},5000),false);
+  assert.ok(syncClearances(notes,{clearances:{level:""}},5000));
+  assert.equal(notes.level,"");
+  assert.equal(notes.history.level.length,1);
 });

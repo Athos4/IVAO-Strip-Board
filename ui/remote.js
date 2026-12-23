@@ -26,11 +26,13 @@ function display(frame) {
     const template=document.createElement("template");
     template.innerHTML=html;
     const node=template.content.firstElementChild;
+    const profileScroll=old?.node.querySelector(".profile-body")?.scrollTop;
     const offsets=Array.from(old?.node.querySelectorAll(".stack") || [],s=>s.scrollHeight-s.clientHeight-s.scrollTop);
     if (old) old.node.replaceWith(node);
     else document.body.append(node);
     roots.set(name,{node,html});
     if (node.matches("dialog")) node.showModal();
+    if (profileScroll!=null) node.querySelector(".profile-body").scrollTop=profileScroll;
     if (node.matches(".choices")) {
       node.style.left=Math.max(0,Math.min(parseFloat(node.style.left),innerWidth-node.offsetWidth))+"px";
       node.style.top=Math.max(0,Math.min(parseFloat(node.style.top),innerHeight-node.offsetHeight))+"px";
@@ -46,10 +48,11 @@ async function refresh() {
   if (!key) return;
   try {
     const response=await fetch("/frame",{headers:{"X-Board-Key":key,"X-Revision":String(revision)},signal:AbortSignal.timeout(4000)});
-    if (response.status===403) {
+    if (response.status===403 || response.status===429) {
       key="";
       access.hidden=false;
-      problem("Clé refusée ou partage expiré");
+      problem(response.status===429 ? "Trop d’essais. Réessayez dans une minute." : "Code incorrect. Consultez Partage actif sur le PC.");
+      access.querySelector("input").select();
       return;
     }
     if (!response.ok) throw Error();
@@ -64,7 +67,9 @@ async function refresh() {
 }
 access.onsubmit=e=>{
   e.preventDefault();
-  key=access.querySelector("input").value.trim().split("#").pop();
+  const code=access.querySelector("input").value.split("#").pop().replace(/\s/g,"");
+  if (!/^[0-9]{6}$/.test(code)) return problem("Saisissez les six chiffres affichés sur le PC.");
+  key=code;
   access.hidden=true;
   refresh();
 };
@@ -107,14 +112,14 @@ document.addEventListener("keydown",e=>{
     e.target.blur();
   } else if (e.key==="Enter" && e.target.matches(".choices input,dialog input")) {
     e.preventDefault();
-    const button=e.target.closest(".choices")?.querySelector("div:first-child button") ||
+    const button=e.target.id==="draftName" ? document.getElementById("applyPage") : e.target.closest(".choices")?.querySelector("div:first-child button") ||
       e.target.form?.querySelector("button:not([type=button])");
     e.target.blur();
     button?.click();
   }
 });
 function drop(target,y) {
-  const bay=target?.closest("#trash,#board section");
+  const bay=target?.closest("footer,#board section");
   if (!bay || !dragged) return;
   const cards=[...bay.querySelectorAll(".strip")];
   const i=cards.findIndex(s=>{const r=s.getBoundingClientRect();return y<r.top+r.height/2;});
@@ -124,7 +129,23 @@ document.addEventListener("dragstart",e=>{
   dragged=e.target.closest("#board .strip");
   if (dragged) e.dataTransfer.setData("text/plain","strip");
 });
-document.addEventListener("dragover",e=>{if(dragged)e.preventDefault();});
+function highlightTrash(target) {
+  document.querySelector("footer")?.classList.toggle("over",!!target?.closest("footer"));
+}
+document.addEventListener("dragover",e=>{
+  if (!dragged) return;
+  e.preventDefault();
+  highlightTrash(e.target);
+});
+document.addEventListener("dragleave",e=>{
+  if (dragged && !e.relatedTarget) highlightTrash(null);
+});
+document.addEventListener("pointermove",e=>{
+  if (gesture?.strip) highlightTrash(document.elementFromPoint(e.clientX,e.clientY));
+});
+for (const event of ["drop","dragend","pointerup","pointercancel"]) {
+  document.addEventListener(event,()=>highlightTrash(null));
+}
 document.addEventListener("drop",e=>{e.preventDefault();drop(e.target,e.clientY);dragged=null;});
 document.addEventListener("dragend",()=>dragged=null);
 document.addEventListener("pointerdown",e=>{

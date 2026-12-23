@@ -2,8 +2,8 @@
 mod aurora;
 mod iatfm;
 mod ivao;
-mod store;
 mod sharing;
+mod store;
 use std::sync::Mutex;
 use store::{Layout, Settings, Store};
 use tauri::{AppHandle, State};
@@ -37,21 +37,12 @@ fn save_layout(store: State<Store>, layout: Layout) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 #[tauri::command]
-fn connect(
-    app: AppHandle,
-    receiver: State<Receiver>,
-    session: u32,
-    host: String,
-    port: u16,
-    native: bool,
-) {
+fn connect(app: AppHandle, receiver: State<Receiver>, session: u32) {
     let mut slot = receiver.lock().unwrap();
     if let Some(task) = slot.take() {
         task.abort();
     }
-    *slot = Some(tauri::async_runtime::spawn(aurora::receive(
-        app, session, host, port, native,
-    )));
+    *slot = Some(tauri::async_runtime::spawn(aurora::receive(app, session)));
 }
 #[cfg(windows)]
 fn play_wav() -> bool {
@@ -102,6 +93,7 @@ fn main() {
             sharing::publish,
             strip_sound,
             aurora::traffic_action,
+            aurora::assign_clearance,
             iatfm::forecast,
             ivao::ivao_plans,
             ivao::request_ssr,

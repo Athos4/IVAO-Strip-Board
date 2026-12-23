@@ -1,5 +1,21 @@
+import sids from "./sids.mjs";
 import fields from "./airfields.mjs";
 import runways from "./runways.mjs";
+
+export function departureSids(flight,runway) {
+  const entries=sids[flight.departure];
+  if (!entries || !runway) return [];
+  const end=runway.toUpperCase().replace(/^RWY?/,"");
+  const route=String(flight.filedRoute || flight.route || "").toUpperCase().split(/\s+/);
+  const point=route.map(token=>token.split("/")[0]).find(token=>
+    token!==flight.departure && token!==flight.arrival && token!=="DCT" &&
+    !/^(?:SID|STAR|IFR|VFR|RWY?\d{2}[LRC]?|(?:N\d{4}|K\d{4}|M\d{3})(?:[FA]\d{3}|[SM]\d{4}|VFR)|[A-Z]{2,5}\d[A-Z]|[A-Z]{1,2}\d{1,4})$/.test(token) &&
+    /^[A-Z0-9]{2,5}$/.test(token));
+  if (!point) return [];
+  return [...new Set(entries.filter(([rwy,fix])=>fix===point &&
+    (rwy===end || rwy==="ALL" || (rwy.endsWith("B") && [rwy.slice(0,-1)+"L",rwy.slice(0,-1)+"R"].includes(end))))
+    .map(([, ,name])=>name))].sort();
+}
 
 export function stationFor(airport,stations) {
   const sources = stations.map(s=>({...s,text:s.lines.join(" ").toUpperCase()}))
@@ -139,6 +155,14 @@ export function openMenu(anchor,key,s,notes,update) {
   if (key==="stand" && !values.length) list.textContent="Aucun poste connu · "+s.airport;
   if (key==="freq" && !values.length) list.textContent="Aucun contrôleur voisin";
   if (key==="runway" && !values.length) list.textContent="Aucune piste publiée · "+(s.airport || "—");
+  if (key==="heading" && anchor.closest(".strip")?.dataset.type==="D") {
+    const available=departureSids(s,notes.runway);
+    if (available.length) {
+      const group=row();
+      group.className="sid-options";
+      for (const sid of available) button(group,sid);
+    }
+  }
   const extra=key==="heading" ? ["ILS","RNP","VOR","NDB"] : key==="speed" ? ["mLisse","mApp"] : [];
   if (extra.length) {
     const bottom=row();
@@ -153,4 +177,44 @@ export function openMenu(anchor,key,s,notes,update) {
     list.style.paddingBlock=gap+"px";
     list.scrollTop=center.offsetTop-gap;
   }
+}
+
+export function encodeAltitude(value) {
+  if (!value) return "";
+  const fl=value.startsWith("FL") ? Number(value.slice(2)) : Number(value)/100;
+  if (!Number.isInteger(fl) || fl<0 || fl>999) throw Error("Niveau non représentable dans Aurora");
+  return String(fl).padStart(3,"0");
+}
+
+export function decodeAltitude(value,ta=5000) {
+  if (!/^\d{1,3}$/.test(value)) return value;
+  const feet=Number(value)*100;
+  return feet<=(ta || 5000) ? String(feet) : "FL"+value.padStart(3,"0");
+}
+
+export function syncClearances(notes,live,ta) {
+  let changed=false;
+  for (const [field,raw] of Object.entries(live.clearances || {})) {
+    if (raw==null || !["heading","level","speed","stand"].includes(field)) continue;
+    let value=String(raw).trim();
+    if (field==="level") value=decodeAltitude(value,ta);
+    if (field==="speed") value=value==="FAS"?"mApp":value==="MIN"?"mLisse":value;
+    if (field==="heading") {
+      const match=value.match(/^(\S+) (?:RWY?)?(\d{2}[LRC]?)$/);
+      if (match) {
+        value=match[1];
+        if (notes.runway!==match[2]) { notes.runway=match[2]; changed=true; }
+      }
+      if (/^\d{1,3}$/.test(value)) value=value.padStart(3,"0")+"°";
+    }
+    if ((notes[field] || "")===value) continue;
+    if (field==="stand") notes.stand=value;
+    else assignClearance(notes,field,value,live.altitude);
+    changed=true;
+  }
+  if (notes.level && !notes.reached && reached(notes.level,live.altitude)) {
+    notes.reached=true;
+    changed=true;
+  }
+  return changed;
 }

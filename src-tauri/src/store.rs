@@ -9,16 +9,12 @@ pub struct Position {
 
 #[derive(Serialize, Deserialize)]
 pub struct Settings {
-    pub host: String,
-    pub port: u16,
     pub selected_position: String,
     pub positions: Vec<Position>,
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            host: "127.0.0.1".into(),
-            port: 1130,
             selected_position: "PARIS_APP".into(),
             positions: vec![Position {
                 name: "PARIS_APP".into(),
@@ -29,12 +25,9 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn valid(&self) -> bool {
-        !self.host.trim().is_empty()
-            && self.port > 0
-            && self
-                .positions
-                .iter()
-                .any(|p| p.name == self.selected_position)
+        self.positions
+            .iter()
+            .any(|p| p.name == self.selected_position)
             && self.positions.iter().all(|p| !p.name.trim().is_empty())
     }
 }
@@ -78,6 +71,13 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ignore_legacy_connection_settings() {
+        let settings: Settings = serde_json::from_str(r#"{"host":"other","port":8000,"positions":[{"name":"LFPG","airports":["LFPG"]}],"selected_position":"LFPG"}"#).unwrap();
+        assert!(settings.valid());
+        let saved = serde_json::to_value(settings).unwrap();
+        assert!(saved.get("port").is_none() && saved.get("host").is_none());
+    }
     #[test]
     fn legacy_layout_round_trip() {
         let dir = tempfile::tempdir().unwrap();

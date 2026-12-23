@@ -9,10 +9,16 @@ function identify(node) {
 
 // Only controls from the current view can be addressed by a remote action.
 export async function setupSharing({invoke,listen,notify}) {
-  let active=false, dirty=false, revision=0, controls=new Map(), timer;
-  const port=el("webPort");
-  port.value=localStorage.getItem("web-port") || "8080";
-  await invoke("share",{key:"",port:8080});
+  let active=false, dirty=true, revision=Date.now(), controls=new Map();
+  const storageKey="strip-sharing-key";
+  let key=localStorage.getItem(storageKey);
+  if (!/^[0-9]{6}$/.test(key || "")) {
+    const random=new Uint32Array(1);
+    do { crypto.getRandomValues(random); } while (random[0]>=4294000000);
+    key=String(random[0]%1000000).padStart(6,"0");
+    localStorage.setItem(storageKey,key);
+  }
+  el("shareCode").textContent=key;
   function publish() {
     if (!active || !dirty) return;
     dirty=false;
@@ -25,6 +31,11 @@ export async function setupSharing({invoke,listen,notify}) {
         const id=identify(node),clone=clones[i];
         next.set(id,node);
         clone.dataset.control=id;
+        if (node.dataset.flashUntil) {
+          const left=Number(node.dataset.flashUntil)-Date.now();
+          if (left<=0) clone.classList.remove("activating");
+          else clone.style.animationDelay=(left-5000)+"ms";
+        }
         if (node.tagName==="INPUT") {
           clone.setAttribute("value",node.value);
           clone.toggleAttribute("checked",node.checked);
@@ -47,32 +58,25 @@ export async function setupSharing({invoke,listen,notify}) {
   });
   el("share").onclick=()=>el("sharing").showModal();
   el("link").onclick=()=>el("link").select();
-  el("toggleShare").onclick=async()=>{
-    if (!active && !port.reportValidity()) return;
-    el("toggleShare").disabled=true;
+  async function ensureSharing() {
     try {
-      const key=active?"":Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
-      const url=await invoke("share",{key,port:+port.value});
-      active=!!key;
-      port.disabled=active;
-      el("link").value=active?url+"#"+key:"";
-      el("toggleShare").textContent=active?"Arrêter le partage":"Démarrer le partage";
-      el("share").textContent=active?"Partage actif":"Partager";
-      if (active) {
-        localStorage.setItem("web-port",port.value);
-        observer.observe(document.body,{subtree:true,attributes:true,childList:true,characterData:true});
-        document.addEventListener("input",invalidate,true);
-        timer=setInterval(publish,120);
-        dirty=true;
-      } else {
-        clearInterval(timer);
-        controls.clear();
-        observer.disconnect();
-        document.removeEventListener("input",invalidate,true);
+      const url=await invoke("share",{key});
+      const link=url+"#"+key;
+      if (!active || el("link").value!==link) {
+        el("link").value=link;
+        el("share").textContent="Partage actif";
       }
-    } catch(error) {el("link").value="Port "+port.value+" · "+error;}
-    finally {el("toggleShare").disabled=false;}
-  };
+      active=true;
+      dirty=true;
+      publish();
+    } catch(error) {
+      active=false;
+      el("share").textContent="Partage indisponible";
+      el("link").value="Port 8080 · "+error+" · Nouvelle tentative dans 5 s";
+    } finally {
+      setTimeout(ensureSharing,5000);
+    }
+  }
   await listen("remote-action",({payload:action})=>{
     if (!active) return;
     const {type,id,value,destination,offset}=action;
@@ -99,7 +103,7 @@ export async function setupSharing({invoke,listen,notify}) {
       target.dispatchEvent(new CustomEvent("board-resize",{detail:value}));
     if (type==="drop" && target.matches("#board .strip")) {
       const bay=controls.get(destination);
-      if (!bay?.isConnected || !bay.matches("#trash,#board section")) return;
+      if (!bay?.isConnected || !bay.matches("footer,#board section")) return;
       const cards=bay.querySelectorAll(".strip");
       if (!Number.isInteger(offset) || offset<0 || offset>cards.length) return;
       const dataTransfer=new DataTransfer();
@@ -109,4 +113,8 @@ export async function setupSharing({invoke,listen,notify}) {
       target.dispatchEvent(new DragEvent("dragend",{dataTransfer}));
     }
   });
+  observer.observe(document.body,{subtree:true,attributes:true,childList:true,characterData:true});
+  document.addEventListener("input",invalidate,true);
+  setInterval(publish,120);
+  await ensureSharing();
 }

@@ -1,5 +1,5 @@
 export const inbound = "PENDING INBOUNDS", outbound = "PENDING OUTBOUNDS";
-export const defaults = {
+const legacyDefaults = {
   SOL: [["EVL"], ["ROULAGE", "REPOUSSAGE"], ["IFR CLAIRÉ"]],
   LOC: [["EVL"], ["VFR LOC", "DEP TRANSFERT"], ["RUNWAY"]],
   APP: [["EVL"], ["INBOUND","APPROACH","FINAL"], ["TRANSIT","DEPARTURE","OFF FREQ"]]
@@ -10,7 +10,7 @@ export const maxBays = 5;
 
 export function migrateColumns(prefs) {
   let changed=false;
-  for (const type of Object.keys(defaults)) {
+  for (const type of Object.keys(legacyDefaults)) {
     const old=prefs[type];
     if (!old) continue;
     const groups=[];
@@ -54,15 +54,49 @@ export function highestFiled(level,route) {
   return top>0 ? "FL"+String(top).padStart(3,"0") : "";
 }
 
-export function parseColumns(text, ground=false) {
-  const columns = text.trim().split("\n").map(line => line.split("|").map(s => s.trim().toUpperCase()));
-  if (columns.length > maxColumns) throw Error("Quatre colonnes maximum par page.");
-  if (columns.some(c=>c.length>maxBays)) throw Error("Cinq BAY maximum par colonne.");
-  const names = columns.flat();
-  if (names.includes("") || new Set(names).size !== names.length) throw Error("Chaque BAY doit avoir un nom unique et non vide.");
-  if (!names.includes("EVL")) throw Error("Conservez la BAY EVL pour les arrivées et les départs.");
-  if (names.includes(inbound) || names.includes(outbound)) throw Error("Les vols en attente sont regroupés dans EVL.");
-  return columns;
+export function migrateBoards(profile) {
+  if (profile.boards) return profile.boards;
+  const boards=[];
+  function convert(item,type,name) {
+    migrateColumns(item);
+    const layout=(item[type] || legacyDefaults[type]).map((names,i)=>names.map((name,j)=>({
+      name,type:name==="RUNWAY"?"RWY":name==="EVL"?"EVL":"Libre",
+      filter:type==="APP" && !j ? (item.filters?.[i] || []).join(" ") : ""
+    })));
+    boards.push({name,layout,volume:type==="APP"?item.volume || "":"",heights:item.heights?.[type] || []});
+  }
+  for (const type of Object.keys(legacyDefaults)) {
+    if (profile[type] || (type==="APP" && profile.volume)) convert(profile,type,type);
+  }
+  for (const item of profile.pages || []) convert(item,item.type,item.name);
+  if (!boards.length) boards.push({name:"Tableau",layout:[],volume:""});
+  profile.boards=boards;
+  return boards;
+}
+
+export function parseFilter(text="") {
+  const routes=[],points=[];
+  for (const word of text.toUpperCase().split(/[,\s]+/).filter(Boolean)) {
+    if (!/^[A-Z0-9]+$/.test(word)) throw Error("Filtre invalide · "+word);
+    if (/^[A-Z]{4}(ARR|DEP)$/.test(word)) routes.push(word);
+    else points.push(word);
+  }
+  return {routes,points};
+}
+
+export function validateLayout(layout) {
+  if (layout.length>maxColumns) throw Error("Quatre colonnes maximum.");
+  const names=new Set();
+  for (const column of layout) {
+    if (!column.length || column.length>maxBays) throw Error("Une à cinq BAY par colonne.");
+    for (const bay of column) {
+      const key=bay.name.trim().toUpperCase();
+      if (!key || names.has(key)) throw Error("Chaque BAY doit avoir un nom unique et non vide.");
+      names.add(key);
+      parseFilter(bay.filter);
+    }
+  }
+  return layout;
 }
 
 export async function airportTargets(rows, airports, info) {
@@ -98,25 +132,42 @@ export function flights(payload, target, airports) {
     const out = target.side ? target.side === "departure" : airports.includes(departure);
     return [{
       key: JSON.stringify([log.flightKey || [callsign,departure,arrival],target.side]),
-      flightKey:log.flightKey, callsign, departure, arrival, filed:log.departureTime, aircraft:log.aircraftId, route:log.route, level:log.entryFl, filedLevel:"",
+      fplId:log.flightPlanId ?? log.fplId,fplRevision:log.flightPlanRevision ?? log.fplRevision, flightKey:log.flightKey, callsign, departure, arrival, filed:log.departureTime, aircraft:log.aircraftId, route:log.route, level:log.entryFl, filedLevel:"",
+      exitTime:Number.isFinite(log.exitMinuteOffset)?origin+log.exitMinuteOffset*60000:null,
       time:origin + entryMinuteOffset*60000, bay:out ? outbound : inbound,
       label:target.side ? (out ? "ETD" : "ETA") : "ENTRY"
     }];
   });
 }
 
-export function distribute(columns, traffic, moves, now, filters = []) {
-  const bays = new Map(columns.flat().map(name => [name, []]));
-  const printed = new Set();
-  for (const s of [...traffic].sort((a,b) => a.time-b.time)) {
-    const move = moves[s.key];
-    if (printed.has(s.key) || (!move && s.time > now + 30*60000)) continue;
+export function completedAtStartup(flight,cutoff) {
+  if (flight.label==="ENTRY") {
+    return Number.isFinite(flight.exitTime) && flight.exitTime<=cutoff;
+  }
+  const phase=String(flight.phase || "").trim().toLowerCase();
+  const landed=phase==="landed" || phase==="on blocks";
+  if (flight.label==="ETA") return landed;
+  if (flight.label!=="ETD") return false;
+  return flight.ground===false || landed || ["initial climb","en route","approach"].includes(phase) ||
+    Number(flight.actualDepartureTime)>0;
+}
+
+export function distribute(columns,traffic,moves,now) {
+  const rules=columns.flat().map(b=>({...b,...parseFilter(b.filter)}));
+  const bays=new Map(rules.map(b=>[b.name,[]]));
+  const fallback=rules.find(b=>b.type==="EVL" && !b.routes.length && !b.points.length);
+  const printed=new Set();
+  for (const s of [...traffic].sort((a,b)=>a.time-b.time)) {
+    const move=moves[s.key];
+    if (printed.has(s.key) || (!move && s.time>now+30*60000)) continue;
     printed.add(s.key);
-    const fixes = new Set((s.route || "").toUpperCase().split(/\s+/).map(token => token.split("/")[0]));
+    const fixes=new Set((s.route || "").toUpperCase().split(/\s+/).map(token=>token.split("/")[0]));
     for (const p of s.points || []) fixes.add(p.name.toUpperCase());
-    const match = filters.findIndex(group => group.some(f => fixes.has(f)));
-    const previous = [inbound,outbound].includes(move?.bay) ? "EVL" : move?.bay;
-    const name = bays.has(previous) ? previous : columns[match]?.find(n=>n!=="RUNWAY") || "EVL";
+    const assigned=rules.find(b=>(b.routes.length || b.points.length) &&
+      (!b.routes.length || b.routes.includes(s.arrival+"ARR") || b.routes.includes(s.departure+"DEP")) &&
+      (!b.points.length || b.points.some(f=>fixes.has(f))));
+    const previous=[inbound,outbound].includes(move?.bay) ? fallback?.name : move?.bay;
+    const name=bays.has(previous)?previous:(assigned || fallback)?.name;
     if (name) bays.get(name).push(s);
   }
   for (const cards of bays.values()) cards.sort((a,b) => (moves[a.key]?.order || 0)-(moves[b.key]?.order || 0));
@@ -139,25 +190,17 @@ export async function approachVolumes(rows,airport,info) {
   return checked.filter(Boolean).sort((a,b)=>a.positionId.localeCompare(b.positionId));
 }
 
-export function parseLayout(text, app, ground=false) {
-  const filters = [];
-  const lines = text.trim().split("\n").map(line => {
-    const group = app && line.match(/^\s*\[([^\]]+)\]\s*/);
-    if (app && !group && /[\[\]]/.test(line)) throw Error("Exemple de filtre : [OKIPA, BANOX] FINAL");
-    const fixes = group ? group[1].toUpperCase().split(",").map(f => f.trim()) : [];
-    if (fixes.some(f => !/^[A-Z0-9]+$/.test(f))) throw Error("Point de route invalide");
-    filters.push(fixes);
-    return group ? line.slice(group[0].length) : line;
-  });
-  return {layout:parseColumns(lines.join("\n"),ground),filters};
-}
-
 export function profile(data) {
-  const origin = Date.parse(data.sampledAt);
-  const points = data.points.filter(p => p.name && Number.isFinite(p.minuteOffset)).map(p =>
-    ({name:p.name,time:origin + p.minuteOffset*60000}));
-  const {flightRules,level,aircraft,route,eobt,speed} = data.flight;
-  return {points,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround};
+  const origin=Date.parse(data.sampledAt);
+  const {flightRules,level,aircraft,route,eobt,speed}=data.flight;
+  const points=(data.points || []).filter(p=>p.name).map(p=>({
+    name:p.name.toUpperCase(),
+    procedure:p.procedureType || p.procedure?.type || p.procedure || (p.sid?"SID":p.star?"STAR":""),
+    time:Number.isFinite(p.minuteOffset) && Number.isFinite(origin)?origin+p.minuteOffset*60000:undefined
+  }));
+  return {points,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround,
+    fplRevision:data.flight.flightPlanRevision ?? data.flight.fplRevision,
+    fplId:data.flight.flightPlanId ?? data.flight.fplId ?? data.flightPlanId ?? data.fplId};
 }
 
 export function kind(s, airports) {
@@ -185,18 +228,15 @@ export function departureClock(s) {
 }
 
 export function routePoints(s,type) {
-  // ETFMS expands procedures without tagging their legs. Keep only filed fixes.
-  const filed = new Set((s.route || "").toUpperCase().split(/\s+/).map(x=>x.split("/")[0]));
-  const seen = new Map();
-  const fixes = (s.points || []).filter(p => filed.has(p.name.toUpperCase()) &&
-    p.name !== s.departure && p.name !== s.arrival &&
-    !/^(?:DCT|SID|STAR|[A-Z]{2,5}\d[A-Z])$/i.test(p.name) &&
-    !/SID|STAR/i.test(p.procedure || "")).sort((a,b)=>a.time-b.time).map(p=>{
-      const i = seen.get(p.name) || 0;
+  // Keep the trajectory order, including terminal fixes absent from the filed route.
+  const seen=new Map();
+  const fixes=(s.points || []).filter(p=>p.name!==s.departure && p.name!==s.arrival &&
+    !/^(?:DCT|SID|STAR|TOC|TOD|T\/C|T\/D)$/i.test(p.name)).map(p=>{
+      const i=seen.get(p.name) || 0;
       seen.set(p.name,i+1);
       return {...p,key:"fix:"+p.name+":"+i};
     });
-  const points=(type==="A"?fixes.slice(-4):fixes.slice(0,4)).reverse();
+  const points=fixes.reverse();
   const airport=type==="A"?s.arrival:type==="D"?s.departure:null;
   if (airport) {
     const estimate=(s.points || []).find(p=>p.name===airport)?.time;
@@ -205,10 +245,44 @@ export function routePoints(s,type) {
     if (type==="A") points.unshift(endpoint);
     else points.push(endpoint);
   }
-  return points;
+  return type==="A" ? points.slice(0,5) : points.slice(-5);
 }
 
 export function wakeCode(raw) {
   const value = String(raw || "").toUpperCase();
   return ({LIGHT:"L",MEDIUM:"M",HEAVY:"H",SUPER:"J",S:"J"})[value] || (/^[LMHJ]$/.test(value) ? value : "");
+}
+
+// A late first Whazzup response enriches the existing strip. A subsequent
+// amendment starts a separate print, with its own annotations and archive.
+export function planKey(history,flight,plan) {
+  const slot=JSON.stringify([flight.callsign,flight.departure,flight.arrival,flight.label]);
+  const before=history[slot];
+  const id=plan?.fplId ?? flight.fplId;
+  const revision=plan?.fplRevision ?? flight.fplRevision;
+  const fields=plan ? JSON.stringify([plan.route,plan.level,plan.speed,plan.departureTime,
+    plan.flightRules,plan.aircraft,plan.wake,plan.alternate,plan.remarks,plan.eet]) : undefined;
+  const changed=before && (
+    (id==null && before.id==null && before.source!==flight.key) ||
+    (id!=null && before.id!=null && String(id)!==String(before.id)) ||
+    (revision!=null && before.revision!=null && String(revision)!==String(before.revision)) ||
+    (fields && before.fields && fields!==before.fields));
+  const key=changed ? JSON.stringify([flight.key,id,revision,(before.generation || 0)+1]) :
+    before?.key || flight.key;
+  history[slot]={source:flight.key,id:id ?? before?.id,revision:revision ?? before?.revision,
+    fields:fields ?? before?.fields,key,generation:(before?.generation || 0)+Number(!!changed)};
+  return key;
+}
+
+export function stripLifecycle(s,type,previous,now) {
+  const active=previous?.stripState==="ACT" || (type==="D"
+    ? s.ground===false || s.groundSpeed>=1
+    : type==="A" && Number.isFinite(s.time) && s.time<=now+300000);
+  const changed=active && previous?.stripState==="EVL";
+  const estimates={...previous?.estimates};
+  for (const {key,time} of routePoints(s,type)) {
+    if (Number.isFinite(time) && (changed || estimates[key]==null)) estimates[key]=time;
+  }
+  const flashUntil=changed ? now+5000 : previous?.flashUntil>now ? previous.flashUntil : 0;
+  return {stripState:active?"ACT":"EVL",estimates,flashUntil};
 }

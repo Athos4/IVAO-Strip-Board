@@ -39,10 +39,13 @@ pub async fn ivao_plans() -> Result<Value, String> {
                 continue;
             }
             result.insert(id.to_uppercase(),json!({
+                "fplRevision":f["revision"],"alternate":f["alternativeId"],"remarks":f["remarks"],"eet":f["eet"],
+                "fplId":f.get("id").filter(|v|!v.is_null()).or_else(||f.get("flightPlanId")).or_else(||pilot.get("flightPlanId")),
                 "departure":f["departureId"],"arrival":f["arrivalId"],
                 "wake":f["aircraft"]["wakeTurbulence"],"departureTime":f["departureTime"],
                 "flightRules":f["flightRules"],"route":f["route"],"aircraft":f["aircraftId"],
-                "ground":pilot["lastTrack"]["onGround"],"level":f["level"],"speed":f["speed"],"heading":pilot["lastTrack"]["heading"],"military":f["flightType"]=="M","code":squawk(&pilot["lastTrack"]["transponder"])
+                "phase":pilot["lastTrack"]["state"],"actualDepartureTime":f["actualDepartureTime"],
+                "groundSpeed":pilot["lastTrack"]["groundSpeed"],"ground":pilot["lastTrack"]["onGround"],"level":f["level"],"speed":f["speed"],"heading":pilot["lastTrack"]["heading"],"military":f["flightType"]=="M","code":squawk(&pilot["lastTrack"]["transponder"])
             }));
         }
         let mut stations = Vec::new();
