@@ -218,3 +218,8 @@ export function syncClearances(notes,live,ta) {
   }
   return changed;
 }
+
+export function formatFrequency(value) {
+  const n=Number(value);
+  return n>0 && Number.isFinite(n) ? (n>=100000?n/1000:n).toFixed(3) : value;
+}

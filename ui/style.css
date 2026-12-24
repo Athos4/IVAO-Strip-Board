@@ -219,7 +219,7 @@ section{position:relative}
 #columns legend{float:left;padding:0;line-height:26px;font-weight:bold}
 #columns fieldset>button:first-of-type{position:absolute;top:8px;right:10px}
 #columns .bay-fields{display:grid;grid-template-columns:69px minmax(0,1fr) 26px;gap:5px;border-top:1px solid #e0eaed;padding-top:9px}
-#columns .bay-fields input:last-child{grid-column:1/-1;background:#f7fafb}
+#columns .bay-fields .bay-filter{grid-column:1/-1;background:#f7fafb}
 #columns button[aria-label]{padding:0;width:26px;font-size:17px;border-color:transparent;color:#7a5056}
 #columns button[aria-label]:hover{background:#a12735;color:white}
 #columns fieldset>button:not([aria-label]){margin-top:auto;background:#edf6f7}
@@ -242,3 +242,13 @@ section{position:relative}
 #settings #appOnly{width:16px;height:16px}
 @keyframes activation{0%,49%{box-shadow:inset 0 0 0 200px #ffed0080;outline:2px solid #ffdf00}50%,100%{box-shadow:none}}
 .strip.activating{animation:activation 1s steps(1) 5}
+
+#columns .bay-fields aside{grid-column:1/-1;display:flex;align-items:center;gap:6px}
+#columns .bay-fields aside label{display:flex;align-items:center;gap:4px}
+#columns .bay-fields input[type=checkbox]{width:15px;height:15px;margin:0}
+#columns .bay-fields aside select{flex:1;padding:2px;font-size:11px}
+.stack.top .strip:first-child,.stack.off .strip:first-child{margin-top:0}
+.stack.off{display:grid;grid-auto-rows:76px;grid-template-columns:minmax(0,1fr);align-content:start}
+.stack.gridded{background:repeating-linear-gradient(transparent 0 75px,#ffffff40 75px 76px);background-attachment:local}
+.stack.off{position:relative}
+.stack.off[data-hover]::after{content:"";position:absolute;inset:var(--hover) 3px auto;height:74px;background:#a9eeee30;outline:1px dashed #a9eeee;pointer-events:none}

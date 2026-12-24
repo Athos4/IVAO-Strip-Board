@@ -242,3 +242,24 @@ test("Aurora assignments are idempotent and only explicit blanks clear them",()=
   assert.equal(notes.level,"");
   assert.equal(notes.history.level.length,1);
 });
+
+test("Ground profile uses EOBT plus iATFM mean taxi and preserves point intervals across midnight",()=>{
+  const data={sampledAt:"2026-12-24T00:01:00Z",flight:{departure:"LFPG",onGround:true,eobt:"23:50"},
+    points:[{name:"LFPG",minuteOffset:3},{name:"AGOPA",minuteOffset:11}]};
+  const result=profile(data);
+  assert.equal(result.takeoff,Date.parse("2026-12-24T00:07:00Z"));
+  assert.equal(result.points[1].time,Date.parse("2026-12-24T00:15:00Z"));
+  data.flight.onGround=false;
+  assert.equal(profile(data).points[1].time,Date.parse("2026-12-24T00:12:00Z"));
+  data.flight.onGround=true;
+  data.points.shift();
+  const departure=profile(data);
+  assert.equal(routePoints({...departure,departure:"LFPG"},"D").at(-1).time,result.takeoff);
+  assert.equal(departure.points[0].time,result.takeoff+11*60000);
+});
+
+import {formatFrequency} from "../ui/clearances.mjs";
+test("Transfer frequencies in kHz and MHz",()=>{
+  for (const value of ["118655",118655,"118655.000","118.655"]) assert.equal(formatFrequency(value),"118.655");
+  assert.equal(formatFrequency(123.45),"123.450");
+});

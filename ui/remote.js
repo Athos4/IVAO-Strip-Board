@@ -27,7 +27,7 @@ function display(frame) {
     template.innerHTML=html;
     const node=template.content.firstElementChild;
     const profileScroll=old?.node.querySelector(".profile-body")?.scrollTop;
-    const offsets=Array.from(old?.node.querySelectorAll(".stack") || [],s=>s.scrollHeight-s.clientHeight-s.scrollTop);
+    const offsets=Array.from(old?.node.querySelectorAll(".stack") || [],s=>s.matches(".off,.top")?s.scrollTop:s.scrollHeight-s.clientHeight-s.scrollTop);
     if (old) old.node.replaceWith(node);
     else document.body.append(node);
     roots.set(name,{node,html});
@@ -39,8 +39,8 @@ function display(frame) {
       const list=node.querySelector(".choices-list");
       if (list) list.scrollTop=Number(node.dataset.scroll);
     }
-    node.querySelectorAll(".stack").forEach((s,i)=>s.scrollTop=s.scrollHeight-s.clientHeight-(offsets[i] || 0));
-    node.querySelectorAll(".clearances").forEach(s=>s.scrollTop=s.scrollHeight);
+    node.querySelectorAll(".stack").forEach((s,i)=>s.scrollTop=s.matches(".off,.top")?(offsets[i] || 0):s.scrollHeight-s.clientHeight-(offsets[i] || 0));
+    node.querySelectorAll(".clearances").forEach(s=>s.scrollTop=s.matches(".off,.top")?(offsets[i] || 0):s.scrollHeight);
   }
   revision=frame.id;
 }
@@ -121,6 +121,11 @@ document.addEventListener("keydown",e=>{
 function drop(target,y) {
   const bay=target?.closest("footer,#board section");
   if (!bay || !dragged) return;
+  const stack=bay.querySelector(".stack.off");
+  if (stack) {
+    const offset=Math.max(0,Math.floor((y-stack.getBoundingClientRect().top+stack.scrollTop)/76));
+    return send({type:"drop",id:control(dragged),destination:control(bay),offset});
+  }
   const cards=[...bay.querySelectorAll(".strip")];
   const i=cards.findIndex(s=>{const r=s.getBoundingClientRect();return y<r.top+r.height/2;});
   send({type:"drop",id:control(dragged),destination:control(bay),offset:i<0?cards.length:i});

@@ -1,6 +1,6 @@
 import {setupSharing} from "./sharing.mjs";
 import {editor,resizeColumn} from "./editor.mjs";
-import {encodeAltitude,syncClearances,departureSids,adjacent,resetClearance,stationFor,aerodrome,assignClearance,reached} from "./clearances.mjs";
+import {formatFrequency,encodeAltitude,syncClearances,departureSids,adjacent,resetClearance,stationFor,aerodrome,assignClearance,reached} from "./clearances.mjs";
 import {draw} from "./strip.mjs";
 import {kind,stripLifecycle,completedAtStartup,planKey,migrateBoards, approachVolumes, profile, airportTargets, flights, distribute, inbound, outbound} from "./board.mjs";
 
@@ -163,7 +163,8 @@ async function enrich(token,get,rows=predictions) {
 }
 
 // Queue simultaneous arrivals without blocking the board or cutting off a sound.
-let soundQueue = Promise.resolve();
+let soundQueue = Promise.resolve(), pageGeneration=0;
+const initialSources=new Set();
 const archiveKey = "strip-session";
 const planHistory=JSON.parse(sessionStorage.getItem("strip-plans") || "{}");
 const loadedSources=new Set();
@@ -278,6 +279,7 @@ function card(s,bay) {
   node.draggable = true;
   const records = annotations();
   const notes = {...records[s.key]};
+  if (notes.freq) notes.freq=formatFrequency(notes.freq);
   const codes = prefs.assignedCodes ??= {};
   if (s.flightKey && Object.hasOwn(codes,s.flightKey)) notes.code = codes[s.flightKey];
   s.airport = aerodrome([controlled()],s);
@@ -285,13 +287,16 @@ function card(s,bay) {
   s.volume=page.volume;
   s.appOnly=!!page.appOnly;
   const id = snapshotId(s.key);
-  if (!snapshots.has(id)) soundQueue = soundQueue.then(()=>invoke("strip_sound")).catch(notify);
+  if (!snapshots.has(id) && !s.silent) {
+    const generation=pageGeneration;
+    soundQueue=soundQueue.then(()=>generation===pageGeneration && invoke("strip_sound")).catch(notify);
+  }
   const printed = snapshots.get(id)?.printed ?? Date.now();
   s.printed=printed;
   const flight = {...s,stripDate:new Date(printed).toISOString().slice(0,10)};
   snapshots.set(id,structuredClone({flight,notes,airports:[controlled()],context:scope(),bay,printed}));
   const sources=[...new Map([...stations,...controllers].filter(a=>a.frequency).map(a=>[a.id,{
-    id:a.id,frequency:Number.isFinite(+a.frequency) ? (+a.frequency).toFixed(3) : a.frequency
+    id:a.id,frequency:formatFrequency(a.frequency)
   }])).values()];
   s.adjacent=adjacent(s.airport,ownStation || position().name,sources);
   s.nextFrequency=s.next && sources.find(a=>a.id===s.next)?.frequency;
@@ -338,7 +343,8 @@ function card(s,bay) {
   return node;
 }
 
-function bay({name,type,filter}, cards) {
+function bay({name,type,filter,grid,magnet="bottom"}, cards) {
+  const manual=type!=="RWY" && magnet==="off";
   const node = document.createElement("section");
   if (type==="RWY") node.className="runway-bay";
   node.dataset.bay=name;
@@ -356,7 +362,33 @@ function bay({name,type,filter}, cards) {
   }
   const stack = document.createElement("div");
   stack.className = "stack";
-  stack.append(...cards.map(s=>card(s,name)));
+  if (type!=="RWY") stack.classList.add(magnet);
+  if (grid && type!=="RWY") stack.classList.add("gridded");
+  const positions=manual ? ((page.positions ??= {})[JSON.stringify(name)] ??= {}) : {};
+  if (manual) {
+    const used=new Set();
+    const missing=[];
+    for (const s of cards) {
+      const row=positions[s.key];
+      if (!Number.isInteger(row) || row<0 || used.has(row)) missing.push(s);
+      else used.add(row);
+    }
+    let next=0;
+    for (const s of missing) {
+      while (used.has(next)) next++;
+      positions[s.key]=next++;
+    }
+    if (missing.length) save();
+    cards.sort((a,b)=>positions[a.key]-positions[b.key]);
+  }
+  stack.append(...cards.map(s=>{
+    const strip=card(s,name);
+    if (manual) strip.style.gridRow=positions[s.key]+1;
+    return strip;
+  }));
+  function slot(y) {
+    return Math.max(0,Math.floor((y-stack.getBoundingClientRect().top+stack.scrollTop)/76));
+  }
   node.append(heading,stack);
   function insertionIndex(y) {
     const index = Array.from(stack.children).findIndex(child => {
@@ -366,12 +398,18 @@ function bay({name,type,filter}, cards) {
     return index < 0 ? cards.length : index;
   }
   function clearMarker() {
+    delete stack.dataset.hover;
     stack.querySelector(".before,.after")?.classList.remove("before","after");
   }
   node.ondragover = e => {
     if (!dragging) return;
     e.preventDefault();
     node.classList.add("over");
+    if (manual) {
+      stack.dataset.hover="1";
+      stack.style.setProperty("--hover",slot(e.clientY)*76+"px");
+      return;
+    }
     const index = insertionIndex(e.clientY);
     clearMarker();
     if (index < cards.length) stack.children[index].classList.add("before");
@@ -381,18 +419,30 @@ function bay({name,type,filter}, cards) {
   node.ondrop = e => {
     e.preventDefault();
     if (!dragging) return;
-    const moved=snapshots.get(snapshotId(dragging));
-    if (moved) moved.flight.flashUntil=0;
-    const keys = cards.map(s => s.key);
-    const index = insertionIndex(e.clientY);
-    keys.splice(index,0,dragging);
-    const placements = moves();
-    // Remove the original occurrence when moving within the same stack.
-    const original = cards.findIndex(s => s.key === dragging);
-    if (original >= 0) keys.splice(original + Number(original >= index),1);
-    keys.forEach((key,i) => { placements[key] = {bay:name,order:i+1}; });
     clearMarker();
     node.classList.remove("over");
+    if (type==="RWY" && cards.some(s=>s.key!==dragging))
+      return notify("Piste occupée · déplacez d’abord la strip présente");
+    if (manual) {
+      const row=slot(e.clientY);
+      if (cards.some(s=>s.key!==dragging && positions[s.key]===row))
+        return notify("Emplacement occupé · choisissez une case libre");
+      positions[dragging]=row;
+      moves()[dragging]={bay:name,order:row+1};
+      lastView=null;
+    }
+    const moved=snapshots.get(snapshotId(dragging));
+    if (moved) moved.flight.flashUntil=0;
+    if (!manual) {
+      const keys = cards.map(s => s.key);
+      const index = insertionIndex(e.clientY);
+      keys.splice(index,0,dragging);
+      const placements = moves();
+      // Remove the original occurrence when moving within the same stack.
+      const original = cards.findIndex(s => s.key === dragging);
+      if (original >= 0) keys.splice(original + Number(original >= index),1);
+      keys.forEach((key,i) => { placements[key] = {bay:name,order:i+1}; });
+    }
     dragging = null;
     save();
     render();
@@ -416,7 +466,7 @@ function render() {
     if (Number.isFinite(live?.heading)) s={...s,heading:live.heading};
     const p = profiles.get(s.callsign);
     if (p && Date.now()-p.loaded < 180000 && p.departure === s.departure && p.arrival === s.arrival) {
-      s={...s,fplId:s.fplId ?? p.fplId,fplRevision:s.fplRevision ?? p.fplRevision,filedLevel:s.filedLevel || p.level || "",points:p.points,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
+      s={...s,fplId:s.fplId ?? p.fplId,fplRevision:s.fplRevision ?? p.fplRevision,filedLevel:s.filedLevel || p.level || "",points:p.points,takeoff:p.takeoff,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
         aircraft:p.aircraft || s.aircraft,route:p.route || s.route,level:p.level || s.level};
     } else if (live) {
       s={...s,filedLevel:s.filedLevel || live.level || "",route:live.route || s.route,level:live.level || s.level,aircraft:live.aircraft || s.aircraft};
@@ -468,24 +518,37 @@ function render() {
       return true;
     }));
   }
+  const layout=columns().flat();
+  for (const runway of layout.filter(b=>b.type==="RWY")) {
+    const cards=bays.get(runway.name);
+    if (cards.length<2) continue;
+    const fallback=layout.find(b=>b.type==="EVL" && !b.filter) || layout.find(b=>b.type!=="RWY");
+    cards.sort((a,b)=>Number(moves()[b.key]?.bay===runway.name)-Number(moves()[a.key]?.bay===runway.name));
+    const overflow=cards.splice(1);
+    if (fallback) bays.get(fallback.name).push(...overflow);
+    else notify(runway.name+" occupée · "+overflow.length+" en attente de place");
+  }
+  for (const prediction of predictions) prediction.silent=false;
   const view = JSON.stringify([new Date().toISOString().slice(0,10),scope(),columns(),stations,controllers,ownStation,prefs.transitions,[...bays]]);
   if (view === lastView) return;
   lastView = view;
   const board = el("board");
 
-  const stacks = new Map(Array.from(board.querySelectorAll(".stack"), n=>[n.previousElementSibling.firstChild.textContent,n.scrollHeight-n.clientHeight-n.scrollTop]));
+  const stacks = new Map(Array.from(board.querySelectorAll(".stack"), n=>[n.previousElementSibling.firstChild.textContent,n.matches(".off,.top")?n.scrollTop:n.scrollHeight-n.clientHeight-n.scrollTop]));
   board.style.gridTemplateColumns = "repeat("+Math.max(1,columns().length)+",minmax(0,1fr))";
   board.replaceChildren(...columns().map((group,index) => {
     const col = document.createElement("div");
     col.className = "column";
     col.append(...group.map(item=>bay(item,bays.get(item.name))));
+    return col;
+  }));
+  [...board.children].forEach((col,index)=>{
     const heights=page.heights ??= [];
-    resizeColumn(col,group.map(item=>item.type),heights[index] ??= [],active=>{
+    resizeColumn(col,columns()[index],heights[index] ??= [],active=>{
       resizing=active;
       if (!active) save();
     });
-    return col;
-  }));
+  });
   if (!columns().length) {
     const empty=document.createElement("button");
     empty.className="empty-board";
@@ -496,7 +559,8 @@ function render() {
   persistSession();
   for (const field of board.querySelectorAll(".clearances")) field.scrollTop = field.scrollHeight;
   for (const stack of board.querySelectorAll(".stack")) {
-    stack.scrollTop = stack.scrollHeight-stack.clientHeight-(stacks.get(stack.previousElementSibling.firstChild.textContent) || 0);
+    const offset=stacks.get(stack.previousElementSibling.firstChild.textContent) || 0;
+    stack.scrollTop=stack.matches(".off,.top")?offset:stack.scrollHeight-stack.clientHeight-offset;
   }
 
 }
@@ -576,7 +640,10 @@ async function sync() {
         const active=new Set(list.filter(s=>!completedAtStartup(s,now)).map(s=>s.key));
         list=list.filter(s=>!active.has(s.key) || !completedAtStartup(s,now));
       }
-      return list.map(s=>({...s,source,startup}));
+      const initialLoad=!initialSources.has(source);
+      initialSources.add(source);
+      const cutoff=Date.now()+30*60000;
+      return list.map(s=>({...s,source,startup,silent:initialLoad && s.time<=cutoff}));
     });
     el("feed").textContent = [
       pending ? "Calcul iATFM en cours…" : "H−30 · "+predictions.length+" prévus · "+utc(Date.now())+"Z",
@@ -629,6 +696,8 @@ function setupPages() {
 }
 
 function openPage(next = page) {
+  pageGeneration++;
+  initialSources.clear();
   page = next;
   prefs.active=settings.selected_position;
   airportPrefs.last=pageName();

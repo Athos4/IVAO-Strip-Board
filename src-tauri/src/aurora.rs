@@ -208,10 +208,39 @@ pub async fn assign_clearance(
     field: String,
     value: String,
 ) -> Result<(), String> {
-    send_request(AURORA, clearance_request(&callsign, &field, &value)?).await
+    assign_at(AURORA, &callsign, &field, &value).await
+}
+
+async fn assign_at(
+    address: (&str, u16),
+    callsign: &str,
+    field: &str,
+    value: &str,
+) -> Result<(), String> {
+    let request = clearance_request(callsign, field, value)?;
+    let query = format!("#TRPOS;{callsign}");
+    let line = exchange(address, &query).await?;
+    let fields: Vec<_> = line.split(';').collect();
+    if fields.len() < 16 || fields[0] != "#TRPOS" || fields[1] != callsign {
+        return Err(format!("Propriétaire Aurora inconnu pour {callsign}"));
+    }
+    if fields[13].trim().is_empty() {
+        send_request(address, format!("#TRAS;{callsign}")).await?;
+    }
+    // Aurora rejects a clearance if another controller owns the aircraft.
+    send_request(address, request).await
 }
 
 async fn send_request(address: (&str, u16), request: String) -> Result<(), String> {
+    let line = exchange(address, &request).await?;
+    if line.trim_end_matches(';') == request.trim_end_matches(';') {
+        Ok(())
+    } else {
+        Err(format!("Aurora : {line}"))
+    }
+}
+
+async fn exchange(address: (&str, u16), request: &str) -> Result<String, String> {
     timeout(Duration::from_secs(5), async {
         let mut stream = TcpStream::connect(address)
             .await
@@ -225,10 +254,7 @@ async fn send_request(address: (&str, u16), request: String) -> Result<(), Strin
             if line.starts_with("#INTERCOM") {
                 continue;
             }
-            if line.trim_end_matches(';') == request.trim_end_matches(';') {
-                return Ok(());
-            }
-            return Err(format!("Aurora : {line}"));
+            return Ok(line);
         }
         Err("Aurora déconnecté".to_string())
     })
@@ -355,6 +381,13 @@ mod action_tests {
         let port = listener.local_addr().unwrap().port();
         let server = std::thread::spawn(move || {
             for expected in [
+                "#TRPOS;TEST1",
+                "#TRAS;TEST1",
+                "#LBALT;TEST1;030",
+                "#TRPOS;TEST2",
+                "#LBSPD;TEST2;210",
+                "#TRPOS;TEST3",
+                "#TRAS;TEST3",
                 "#LBALT;TEST1;030",
                 "#LBWP;TEST1;270",
                 "#LBSPD;TEST1;",
@@ -367,12 +400,27 @@ mod action_tests {
                 let mut line = String::new();
                 BufReader::new(&socket).read_line(&mut line).unwrap();
                 assert_eq!(line, format!("{expected}\r\n"));
-                if expected.ends_with("LFPG_APP") {
+                if expected.starts_with("#TRPOS;") {
+                    let owner = if expected.ends_with("TEST2") {
+                        "LFPG_APP"
+                    } else {
+                        ""
+                    };
+                    line = format!("{expected};0;0;0;0;48;2;1234;1234;;;;{owner};;1;\r\n");
+                }
+                if expected.ends_with("LFPG_APP") || expected == "#TRAS;TEST3" {
                     line = "ERROR\r\n".into();
                 }
                 socket.write_all(line.as_bytes()).unwrap();
             }
         });
+        let addr = ("127.0.0.1", port);
+        tauri::async_runtime::block_on(super::assign_at(addr, "TEST1", "level", "030")).unwrap();
+        tauri::async_runtime::block_on(super::assign_at(addr, "TEST2", "speed", "210")).unwrap();
+        assert!(
+            tauri::async_runtime::block_on(super::assign_at(addr, "TEST3", "speed", "210"))
+                .is_err()
+        );
         for (field, value) in [("level", "030"), ("heading", "270"), ("speed", "")] {
             let request = super::clearance_request("TEST1", field, value).unwrap();
             tauri::async_runtime::block_on(super::send_request(("127.0.0.1", port), request))

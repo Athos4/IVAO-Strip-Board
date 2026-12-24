@@ -1,3 +1,4 @@
+import taxiMinutes,{defaultTaxi} from "./taxi.mjs";
 export const inbound = "PENDING INBOUNDS", outbound = "PENDING OUTBOUNDS";
 const legacyDefaults = {
   SOL: [["EVL"], ["ROULAGE", "REPOUSSAGE"], ["IFR CLAIRÉ"]],
@@ -193,12 +194,23 @@ export async function approachVolumes(rows,airport,info) {
 export function profile(data) {
   const origin=Date.parse(data.sampledAt);
   const {flightRules,level,aircraft,route,eobt,speed}=data.flight;
+  const departure=data.flight.departure?.toUpperCase();
+  const clock=/^([01]\d|2[0-3]):?([0-5]\d)Z?$/.exec(eobt);
+  let takeoff,base=origin;
+  if (clock && departure && data.flight.onGround===true && Number.isFinite(origin)) {
+    const day=86400000;
+    const utc=(Number(clock[1])*60+Number(clock[2]))*60000;
+    const offBlock=Math.round((origin-utc)/day)*day+utc;
+    takeoff=offBlock+(taxiMinutes[departure] ?? defaultTaxi)*60000;
+    const start=data.points?.find(p=>p.name?.toUpperCase()===departure)?.minuteOffset;
+    base=takeoff-(Number.isFinite(start)?start:0)*60000;
+  }
   const points=(data.points || []).filter(p=>p.name).map(p=>({
     name:p.name.toUpperCase(),
     procedure:p.procedureType || p.procedure?.type || p.procedure || (p.sid?"SID":p.star?"STAR":""),
-    time:Number.isFinite(p.minuteOffset) && Number.isFinite(origin)?origin+p.minuteOffset*60000:undefined
+    time:Number.isFinite(p.minuteOffset) && Number.isFinite(base)?base+p.minuteOffset*60000:undefined
   }));
-  return {points,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround,
+  return {points,takeoff,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround,
     fplRevision:data.flight.flightPlanRevision ?? data.flight.fplRevision,
     fplId:data.flight.flightPlanId ?? data.flight.fplId ?? data.flightPlanId ?? data.fplId};
 }
@@ -240,7 +252,7 @@ export function routePoints(s,type) {
   const airport=type==="A"?s.arrival:type==="D"?s.departure:null;
   if (airport) {
     const estimate=(s.points || []).find(p=>p.name===airport)?.time;
-    const time=estimate ?? (s.label===(type==="A"?"ETA":"ETD")?s.time:undefined);
+    const time=type==="D" ? (s.takeoff ?? estimate) : (estimate ?? (s.label==="ETA"?s.time:undefined));
     const endpoint={name:airport,key:"airport:"+type+":"+airport,time};
     if (type==="A") points.unshift(endpoint);
     else points.push(endpoint);

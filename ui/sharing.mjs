@@ -105,9 +105,10 @@ export async function setupSharing({invoke,listen,notify}) {
       const bay=controls.get(destination);
       if (!bay?.isConnected || !bay.matches("footer,#board section")) return;
       const cards=bay.querySelectorAll(".strip");
-      if (!Number.isInteger(offset) || offset<0 || offset>cards.length) return;
+      const manual=bay.querySelector(".stack.off");
+      if (!Number.isInteger(offset) || offset<0 || offset>(manual?10000:cards.length)) return;
       const dataTransfer=new DataTransfer();
-      const clientY=cards[offset]?.getBoundingClientRect().top ?? 1e6;
+      const clientY=manual ? manual.getBoundingClientRect().top-manual.scrollTop+76*offset+38 : cards[offset]?.getBoundingClientRect().top ?? 1e6;
       target.dispatchEvent(new DragEvent("dragstart",{dataTransfer}));
       bay.dispatchEvent(new DragEvent("drop",{dataTransfer,clientY}));
       target.dispatchEvent(new DragEvent("dragend",{dataTransfer}));

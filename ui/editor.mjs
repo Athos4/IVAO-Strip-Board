@@ -36,6 +36,7 @@ export function editor(columns) {
         type.onchange=()=>{
           if (!bay.name || bay.name===bay.type) field.value=bay.name=type.value;
           bay.type=type.value;
+          options.hidden=bay.type==="RWY";
         };
         const filter=document.createElement("input");
         filter.placeholder="Filtre facultatif";
@@ -44,7 +45,23 @@ export function editor(columns) {
         const drop=button("×",()=>{group.splice(j,1);paint();});
         drop.title="Retirer la BAY "+(j+1);
         drop.setAttribute("aria-label",drop.title);
-        row.append(type,field,drop,filter);
+        filter.className="bay-filter";
+        const options=document.createElement("aside");
+        options.hidden=bay.type==="RWY";
+        const label=document.createElement("label");
+        const grid=document.createElement("input");
+        grid.type="checkbox";
+        grid.checked=!!bay.grid;
+        grid.onchange=()=>{bay.grid=grid.checked;delete bay.slots;};
+        label.append(grid,"Grille");
+        const magnet=document.createElement("select");
+        magnet.setAttribute("aria-label","Aimant");
+        for (const [value,text] of [["bottom","Bas"],["top","Haut"],["off","Désactivé"]])
+          magnet.append(new Option("Aimant · "+text,value));
+        magnet.value=bay.magnet || "bottom";
+        magnet.onchange=()=>bay.magnet=magnet.value;
+        options.append(label,magnet);
+        row.append(type,field,drop,filter,options);
         panel.append(row);
       });
       if (group.length<maxBays) panel.append(button("+ BAY",()=>{
@@ -61,12 +78,21 @@ export function editor(columns) {
   return ()=>validateLayout(draft.map(col=>col.map(b=>({...b,name:b.name.trim(),filter:b.filter.trim().toUpperCase()}))));
 }
 
-export function resizeColumn(col,types,weights,onDrag) {
+export function resizeColumn(col,group,weights,onDrag) {
+  const types=group.map(b=>b.type);
+  const grid=i=>group[i].grid && types[i]!=="RWY";
+  const pitch=76, header=23;
+  const height=n=>header+n*pitch;
+  const slots=h=>Math.max(1,Math.floor((h-header)/pitch));
   const rows=[...col.children];
   function apply() {
     col.style.gridTemplateRows=types.map((name,i)=>name==="RWY" ?
-      "calc(25px + var(--strip-height))" : "minmax(48px,"+(weights[i] || 1)+"fr)").join(" ");
+      "calc(25px + var(--strip-height))" :
+      grid(i) && group[i].slots ? height(group[i].slots)+"px" : "minmax(48px,"+(weights[i] || 1)+"fr)").join(" ");
   }
+  apply();
+  const initial=rows.map(r=>r.offsetHeight);
+  group.forEach((b,i)=>{if(grid(i) && !b.slots) b.slots=slots(initial[i]);});
   apply();
   rows.forEach((row,i)=>{
     let a=i-1;
@@ -77,10 +103,15 @@ export function resizeColumn(col,types,weights,onDrag) {
     grip.title="Ajuster les hauteurs";
     row.append(grip);
     function adjust(sizes,dy) {
-      const delta=Math.max(48-sizes[a],Math.min(sizes[i]-48,dy));
+      const snapped=grid(i)||grid(a);
+      const min=j=>grid(j)?height(1):48;
+      const lo=min(a)-sizes[a],hi=sizes[i]-min(i);
+      const delta=snapped ? pitch*Math.max(Math.ceil(lo/pitch),Math.min(Math.floor(hi/pitch),Math.round(dy/pitch)))
+        : Math.max(lo,Math.min(hi,dy));
       weights.splice(0,weights.length,...sizes);
       weights[a]+=delta;
       weights[i]-=delta;
+      for (const j of [a,i]) if (grid(j)) group[j].slots=slots(weights[j]);
       apply();
     }
     grip.addEventListener("board-resize",event=>{
