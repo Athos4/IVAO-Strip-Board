@@ -1,3 +1,4 @@
+import {editHand} from "./hand.mjs";
 import {setupSharing} from "./sharing.mjs";
 import {editor,resizeColumn} from "./editor.mjs";
 import {formatFrequency,encodeAltitude,syncClearances,departureSids,adjacent,resetClearance,stationFor,aerodrome,assignClearance,reached} from "./clearances.mjs";
@@ -223,7 +224,7 @@ function browseArchive() {
     draw(preview,{...flight,printed},airports,notes);
     // Clone without event handlers so the archived copy remains read-only.
     const copy = preview.cloneNode(true);
-    copy.querySelectorAll("button,input").forEach(n=>{n.disabled=true;n.removeAttribute("title");});
+    copy.querySelectorAll("button,input,select").forEach(n=>{n.disabled=true;n.removeAttribute("title");});
     row.append(line,copy);
     rows.push(row);
   }
@@ -267,6 +268,40 @@ function setupArchive() {
   el("archive").onclose=()=>el("snapshots").replaceChildren();
 }
 
+let handTraffic=[];
+function openHand(s,focus) {
+  const context=scope();
+  const destination=columns().flat().find(b=>b.type==="EVL") || columns().flat().find(b=>b.type==="Libre");
+  if (!destination && !s) return notify("Ajoutez une BAY EVL ou Libre pour créer une strip manuscrite.");
+  const byCall=new Map();
+  for (const flight of [...handTraffic,...aurora.values()]) {
+    if (flight.callsign && !byCall.has(flight.callsign)) byCall.set(flight.callsign,flight);
+  }
+  for (const [callsign,plan] of Object.entries(plans)) {
+    const known=byCall.get(callsign);
+    byCall.set(callsign,{...known,...plan,callsign});
+  }
+  const handSources=[...byCall.values()].sort((a,b)=>a.callsign.localeCompare(b.callsign));
+  editHand(s?.hand,handSources,controlled(),hand=>{
+    if (context!==scope()) return notify("Page modifiée · rouvrez la fiche sur la page souhaitée.");
+    const key=s?.key || "hand-"+crypto.randomUUID();
+    const id=snapshotId(key);
+    const item=snapshots.get(id);
+    const printed=item?.printed ?? Date.now();
+    const flight={key,hand,label:"HAND",time:printed,printed,callsign:hand.callsign,
+      departure:hand.departure,arrival:hand.arrival,aircraft:hand.aircraft,flightRules:hand.rule};
+    if (item) item.flight=flight;
+    else {
+      moves()[key]={bay:destination.name,order:printed};
+      snapshots.set(id,{flight,notes:{},airports:[controlled()],context,bay:destination.name,printed});
+    }
+    persistSession();
+    save();
+    lastView=null;
+    render();
+  },focus);
+}
+
 function card(s,bay) {
   const node = document.createElement("div");
   node.className = "strip";
@@ -301,6 +336,21 @@ function card(s,bay) {
   s.adjacent=adjacent(s.airport,ownStation || position().name,sources);
   s.nextFrequency=s.next && sources.find(a=>a.id===s.next)?.frequency;
   draw(node,s,[controlled()],notes,async (key,value)=>{
+    if (key==="ink") {
+      const item=snapshots.get(id);
+      const hand=item.flight.hand;
+      const fix=/^(fix|pass)([0-4])$/.exec(value.key);
+      if (fix) hand.fixes[+fix[2]][fix[1]==="fix"?"name":"time"]=value.value;
+      else {
+        hand[value.key]=value.value;
+        if (["departure","arrival","aircraft","callsign"].includes(value.key)) item.flight[value.key]=value.value;
+      }
+      persistSession();
+      lastView=null;
+      setTimeout(render,0);
+      return;
+    }
+
     const field=key==="reset" ? value : key;
     if (s.label!=="SIM" && ["heading","level","speed","stand"].includes(field)) {
       let wire=key==="reset" ? "" : value;
@@ -451,7 +501,7 @@ function bay({name,type,filter,grid,magnet="bottom"}, cards) {
 }
 
 function render() {
-  if (resizing || dragging || document.activeElement?.classList.contains("coord") || document.querySelector(".choices:popover-open")) return;
+  if (resizing || dragging || document.activeElement?.classList.contains("ink-entry") || document.activeElement?.classList.contains("coord") || document.querySelector(".choices:popover-open")) return;
   const traffic = predictions.map(s => {
     const candidate=plans[s.callsign];
     const f=candidate && candidate.departure===s.departure && candidate.arrival===s.arrival ? candidate:null;
@@ -466,7 +516,7 @@ function render() {
     if (Number.isFinite(live?.heading)) s={...s,heading:live.heading};
     const p = profiles.get(s.callsign);
     if (p && Date.now()-p.loaded < 180000 && p.departure === s.departure && p.arrival === s.arrival) {
-      s={...s,fplId:s.fplId ?? p.fplId,fplRevision:s.fplRevision ?? p.fplRevision,filedLevel:s.filedLevel || p.level || "",points:p.points,takeoff:p.takeoff,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
+      s={...s,fplId:s.fplId ?? p.fplId,fplRevision:s.fplRevision ?? p.fplRevision,filedLevel:s.filedLevel || p.level || "",points:p.points,sampled:p.sampled,sid:p.sid,star:p.star,takeoff:p.takeoff,flightRules:p.flightRules || s.flightRules,speed:p.speed || s.speed,eobt:p.eobt,ground:s.ground ?? p.ground,
         aircraft:p.aircraft || s.aircraft,route:p.route || s.route,level:p.level || s.level};
     } else if (live) {
       s={...s,filedLevel:s.filedLevel || live.level || "",route:live.route || s.route,level:live.level || s.level,aircraft:live.aircraft || s.aircraft};
@@ -506,6 +556,16 @@ function render() {
     flight.occupied=[...busy.get(airport)].filter(([,id])=>id!==flight.callsign).map(([g])=>g);
   }
   if (synced) { save(); lastView=null; }
+  handTraffic=traffic;
+  for (const item of snapshots.values()) {
+    if (item.context!==scope() || !item.flight.hand) continue;
+    const flight=item.flight;
+    const destination=columns().flat().find(b=>b.type==="EVL" || b.type==="Libre");
+    if (destination && !columns().flat().some(b=>b.name===moves()[flight.key]?.bay))
+      moves()[flight.key]={bay:destination.name,order:item.printed};
+    traffic.push({key:flight.key,hand:flight.hand,label:"HAND",time:item.printed,callsign:flight.callsign,
+      departure:flight.departure,arrival:flight.arrival,aircraft:flight.aircraft,flightRules:flight.flightRules});
+  }
   const now=Date.now();
   const bays = distribute(columns(),traffic,moves(),now);
   available = new Set();
@@ -514,7 +574,13 @@ function render() {
       available.add(s.key);
       const old=snapshots.get(snapshotId(s.key));
       if (old?.discarded) return false;
-      Object.assign(s,stripLifecycle(s,kind(s,[controlled()]),old?.flight,now));
+      const note=annotations()[s.key];
+      if (s.departure===controlled()) {
+        s.sidRunway=note?.runway;
+        if (note?.heading && departureSids(s,note.runway).includes(note.heading)) s.sid=note.heading;
+      }
+      if (s.arrival===controlled()) s.starRunway=note?.runway;
+      if (!s.hand) Object.assign(s,stripLifecycle(s,kind(s,[controlled()]),old?.flight,now));
       return true;
     }));
   }
@@ -748,6 +814,7 @@ async function start() {
     }
     render();
   });
+  el("handAdd").onclick=()=>openHand();
   el("simulate").onclick = () => {
     const list = demos.get(scope()) || [];
     const local = controlled() || "LFPG";
@@ -808,7 +875,7 @@ async function start() {
     el("icao").value=airport;
     loadVolumes(airport,item.volume);
     showLimits(airport);
-    readLayout=editor(item.layout);
+    readLayout=editor(item.layout,()=>{delete item.heights;});
   }
   el("profilePage").onchange=()=>{
     try {

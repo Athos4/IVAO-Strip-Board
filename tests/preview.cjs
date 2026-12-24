@@ -160,6 +160,13 @@ await p.waitForSelector("#notice:has-text('Refus test')");
 check.equal(await p.locator(".speed").textContent(),"VIT");
 await p.evaluate(()=>window.rejectAssignment=false);
 await p.waitForSelector(".strip .estimate:has-text('1125')");
+{
+  const values=await p.locator("#board .strip .identity").first().evaluate(n=>{
+    const rect=q=>n.querySelector(q).getBoundingClientRect();
+    return [rect(".adep").left-rect(".eobt").left,rect(".ades").left-rect(".cruise").left,rect(".eobt").top-rect(".adep").bottom];
+  });
+  check.equal(values[0],0);check.equal(values[1],0);check.ok(values[2]>=0 && values[2]<=2);
+}
 await p.waitForSelector(".code:has-text('0712')");
 await p.click("#config");
 await p.fill('#columns fieldset:nth-child(2) div:first-of-type input[placeholder="Filtre facultatif"]',"OKIPA, BANOX");
@@ -285,6 +292,7 @@ assert.ok(Math.abs(await height()-before-40)<2);
 await p.click("#config");
 const gridRows=p.locator("#columns fieldset:nth-child(2) .bay-fields");
 for (const row of await gridRows.all()) await row.locator("input[type=checkbox]").check();
+await p.click("#equalize");
 await gridRows.first().locator("select[aria-label=Aimant]").selectOption("off");
 await gridRows.last().locator("select[aria-label=Aimant]").selectOption("top");
 await p.click("#settings .primary");
@@ -297,6 +305,16 @@ await p.mouse.down();
 await p.mouse.move(handle.x+40,handle.y-65);
 await p.mouse.up();
 assert.equal(await height(),gridHeight-76);
+for(const h of [810,670]) {
+  await p.setViewportSize({width:1180,height:h});
+  await p.waitForTimeout(100);
+  const bounds=await p.locator(".column:nth-child(2)").evaluate(c=>{
+    const rect=n=>n.getBoundingClientRect();
+    const [a,b]=c.querySelectorAll(".gridded");
+    return [rect(c).bottom-rect(c.lastElementChild).bottom,(rect(b).top-rect(a).top)%76];
+  });
+  assert.deepEqual(bounds,[0,0]);
+}
 await p.click("#simulate");
 const freeBay=p.locator(".stack.off");
 await p.locator("#board .strip:has-text('SIM101')").dragTo(freeBay,{targetPosition:{x:40,y:90}});
@@ -392,6 +410,45 @@ await webStack.waitFor();
 await remote.locator("#board .strip:has-text('SIM102')").dragTo(webStack,{targetPosition:{x:50,y:180}});
 await p.waitForSelector("section[data-bay=WEB] .strip:has-text('SIM102')");
 assert.equal(await p.locator("section[data-bay=WEB] .strip").evaluate(s=>s.style.gridRowStart),"3");
+await p.click("#config");
+await p.uncheck("#appOnly");
+await p.click("#settings .primary");
+await p.waitForSelector("#board .strip");
+await p.click("#handAdd");
+await p.click("#handBlank");
+await p.fill("#board .hand-call","fabc");
+await p.press("#board .hand-call","Enter");
+await p.waitForFunction(()=>document.querySelector("#board .hand-call")?.value==="FABC");
+await p.click("#handAdd");
+await p.fill("#handSource","afr123");
+for (const [k,v] of Object.entries({callsign:"AFR123",aircraft:"A320",departure:"LFPG",arrival:"EGLL"}))
+  assert.equal(await p.inputValue("#handForm [name="+k+"]"),v);
+await p.selectOption("#handForm [name=movement]","T");
+await p.selectOption("#handForm [name=rule]","S");
+await p.fill("#handForm [name=fix4]","MOPAR");
+await p.fill("#handForm [name=pass4]","1205");
+await p.click("#handForm .primary");
+const hand=p.locator("#board .hand").last();
+await p.waitForFunction(()=>[...document.querySelectorAll("#board .hand-call")].some(n=>n.value==="AFR123"));
+assert.equal(await hand.locator(".hand-route input").count(),10);
+assert.equal(await hand.locator("[data-field=pass4]").inputValue(),"1205");
+await remote.waitForFunction(()=>[...document.querySelectorAll("#board .hand-call")].some(n=>n.value==="AFR123"));
+await remote.locator("#board .hand-call").last().fill("FTEST");
+await remote.locator("#board .hand-call").last().press("Tab");
+await p.waitForFunction(()=>[...document.querySelectorAll("#board .hand-call")].some(n=>n.value==="FTEST"));
+await hand.locator("select").last().selectOption("V");
+for (const [type,expected] of [["D",["","CTC","DÉC","TRF"]],["A",["","CTC","ATT","PKG"]],["L",["TRF","CTC","DÉC","ATT"]]]) {
+  await hand.locator("select").first().selectOption(type);
+  await p.waitForTimeout(100);
+  assert.deepEqual(await hand.locator(".hand-hours>div").evaluateAll(nodes=>nodes.map(n=>n.textContent.split(" ")[0])),expected);
+}
+await hand.locator(".hand-hours button").first().click();
+assert.match(await hand.locator(".hand-hours input").first().inputValue(),/\d{4}/);
+await hand.locator(".ink-grip").dragTo(p.locator("#trash"));
+await p.click("#trash");
+await p.locator("article:has(.hand-call) button:text-is('Restaurer')").click();
+await p.click("#closeArchive");
+await p.waitForFunction(()=>[...document.querySelectorAll("#board .hand-call")].some(n=>n.value==="FTEST"));
 await remote.click("nav button[data-page='LOC']");
 await p.waitForSelector("nav button[data-page='LOC'][aria-pressed=true]");
 await remote.click("nav button[data-page='SOL']");

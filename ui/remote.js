@@ -39,6 +39,7 @@ function display(frame) {
       const list=node.querySelector(".choices-list");
       if (list) list.scrollTop=Number(node.dataset.scroll);
     }
+    node.querySelectorAll(".column").forEach(window.alignBoardColumn);
     node.querySelectorAll(".stack").forEach((s,i)=>s.scrollTop=s.matches(".off,.top")?(offsets[i] || 0):s.scrollHeight-s.clientHeight-(offsets[i] || 0));
     node.querySelectorAll(".clearances").forEach(s=>s.scrollTop=s.matches(".off,.top")?(offsets[i] || 0):s.scrollHeight);
   }
@@ -156,7 +157,7 @@ document.addEventListener("dragend",()=>dragged=null);
 document.addEventListener("pointerdown",e=>{
   const divider=e.target.closest(".divider");
   const strip=e.pointerType!=="mouse" && e.target.closest("#board .strip");
-  if (!divider && (!strip || e.target.closest("button,input"))) return;
+  if (!divider && (!strip || e.target.closest("button,input,select"))) return;
   e.preventDefault();
   gesture={divider,strip,y:e.clientY};
   e.target.setPointerCapture(e.pointerId);

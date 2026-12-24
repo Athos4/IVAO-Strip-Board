@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>IVAO Strip Board</title><link rel="stylesheet" href="style.css"><script type="module" src="app.mjs"></script></head>
+<title>IVAO Strip Board</title><link rel="stylesheet" href="style.css"><script src="grid.js"></script><script type="module" src="app.mjs"></script></head>
 <body><header><nav><button id="addPage" aria-label="Ajouter une page" title="Ajouter une page">+</button></nav>
-<button id="config">Profils</button><button id="connect">Aurora</button><button id="share">Partage en cours…</button><button id="simulate">+ Simuler</button>
+<button id="config">Profils</button><button id="connect">Aurora</button><button id="share">Partage en cours…</button><button id="handAdd">+ Manuscrite</button><button id="simulate">+ Simuler</button>
 <output id="status">Aurora hors ligne</output></header>
 <main id="board" aria-label="Tableau des strips"></main>
 <footer><span id="unit"></span><time id="clock"></time><button id="sync">↻ iATFM</button><output id="feed"></output><output id="ivao"></output><output id="notice"></output><button id="trash" title="Déposer un strip ici · Ouvrir les archives de la session" aria-label="Archives de la session">
@@ -57,6 +57,7 @@ Sur un réseau privé de confiance, ouvrez ce lien sur le second appareil. Toute
 <div class="profile-line">
 <h4>Disposition du tableau</h4>
 <button type="button" id="more">+ Colonne</button>
+<button type="button" id="equalize">Réinitialiser les hauteurs</button>
 <button type="button" id="reset">Vider le tableau</button>
 </div>
 <div id="columns"></div>
@@ -65,4 +66,26 @@ Le premier filtre correspondant est prioritaire. <b>LFPGARR, MOPAR LORNI</b> sé
 
 </div>
 <div class="profile-bar profile-footer"><output id="error" role="alert"></output><button type="button" id="cancel">Annuler</button><button class="primary">Enregistrer</button></div>
-</form></dialog><dialog id="edit"><form method="dialog"><h3 id="fieldName"></h3><input id="entry" maxlength="60"><div class="actions"><button value="ok" class="primary">Valider</button><button value="cancel">Annuler</button></div></form></dialog></body></html>
+</form></dialog><dialog id="edit"><form method="dialog"><h3 id="fieldName"></h3><input id="entry" maxlength="60"><div class="actions"><button value="ok" class="primary">Valider</button><button value="cancel">Annuler</button></div></form></dialog><dialog id="handDialog" aria-labelledby="handTitle">
+<form id="handForm">
+<h3 id="handTitle">Strip manuscrite</h3>
+<label>Recherche par callsign<input type="search" id="handSource" autocomplete="off" placeholder="Ex. AFR123" maxlength="16"></label>
+<output id="handResult"></output>
+<div class="hand-fields">
+<label>Type de vol<span class="hand-types"><select name="movement" aria-label="Mouvement"><option>D</option><option>A</option><option>T</option><option>L</option></select><select name="rule" aria-label="Régime"><option>I</option><option>V</option><option>S</option></select></span></label>
+<label>Callsign<input name="callsign" maxlength="16"></label>
+<label>Type avion<input name="aircraft" maxlength="10"></label>
+<label>Date UTC<input name="day" type="date" required></label>
+<label>ADEP<input name="departure" maxlength="4"></label>
+<label>ADES<input name="arrival" maxlength="4"></label>
+<label>Piste<input name="runway" maxlength="6"></label>
+<label>Code SSR<input name="code" maxlength="4" inputmode="numeric" pattern="[0-7]{4}"></label>
+<label class="hand-wide">Coordination<input name="coord" maxlength="40"></label>
+<label>Altitude<input name="level" maxlength="8"></label>
+<label>ATIS<input name="atis" maxlength="3"></label>
+</div>
+<div id="handFixes"></div>
+<small>Heures de passage en UTC (HHMM). Les annotations restent sur le tableau partagé.</small>
+<div class="actions"><button type="button" id="handBlank">Créer une strip vierge</button><button type="button" id="handCancel">Annuler</button><button class="primary">Enregistrer</button></div>
+</form></dialog>
+</body></html>

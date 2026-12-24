@@ -263,3 +263,18 @@ test("Transfer frequencies in kHz and MHz",()=>{
   for (const value of ["118655",118655,"118655.000","118.655"]) assert.equal(formatFrequency(value),"118.655");
   assert.equal(formatFrequency(123.45),"123.450");
 });
+
+test("LFRS departure cannot freeze 1216 when EOBT is 1220",()=>{
+  const base=Date.parse("2026-12-24T12:16:00Z");
+  const s={departure:"LFRS",arrival:"LFKJ",eobt:"12:20",ground:false,sampled:base,
+    points:[{name:"LFRS",time:base},{name:"LULID",time:base+60000}]};
+  const old={stripState:"ACT",estimates:{"airport:D:LFRS":base,"fix:LULID:0":base+60000}};
+  const result=stripLifecycle(s,"D",old,base);
+  assert.equal(result.estimates["airport:D:LFRS"],base+15*60000);
+  assert.equal(result.estimates["fix:LULID:0"],base+16*60000);
+});
+test("Short arrival completes both endpoints and assigned terminal legs",()=>{
+  const s={departure:"LFRN",arrival:"LFRS",points:[{name:"GODAN"}]};
+  assert.deepEqual(routePoints(s,"A").map(p=>p.name),["LFRS","NITEM","GODAN","LFRN"]);
+  assert.deepEqual(routePoints({...s,sid:"GODA5W"},"A").map(p=>p.name),["LFRS","NITEM","GODAN","RN602","RN601"]);
+});

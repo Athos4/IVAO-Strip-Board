@@ -197,6 +197,9 @@ async fn serve(
     let frame;
     let (status, mime, body) = match (req.method, req.path) {
         (Some("GET"), Some("/")) => ("200 OK", "text/html", include_str!("../../ui/remote.html")),
+        (Some("GET"), Some("/grid.js")) => {
+            ("200 OK", "text/javascript", include_str!("../../ui/grid.js"))
+        }
         (Some("GET"), Some("/remote.js")) => (
             "200 OK",
             "text/javascript",

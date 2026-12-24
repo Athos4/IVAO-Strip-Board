@@ -252,3 +252,53 @@ section{position:relative}
 .stack.gridded{background:repeating-linear-gradient(transparent 0 75px,#ffffff40 75px 76px);background-attachment:local}
 .stack.off{position:relative}
 .stack.off[data-hover]::after{content:"";position:absolute;inset:var(--hover) 3px auto;height:74px;background:#a9eeee30;outline:1px dashed #a9eeee;pointer-events:none}
+
+#handAdd{border:1px solid #7996a7;background:#fffdf1;color:#154589}
+#handDialog{width:min(640px,96vw);padding:16px;border:1px solid #728c94;border-radius:8px;background:#fffdf4;color:#19363d}
+#handForm h3{margin:0;font-size:16px}
+#handForm label{font-weight:bold;font-size:12px}
+#handForm input,#handForm select{min-width:0;width:100%;height:32px;border:1px solid #b2c2ca;border-radius:4px;color:#154589;text-transform:uppercase}
+#handForm small{color:#51696e}
+.hand-fields,#handFixes,.hand-types{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.hand-types{grid-template-columns:1fr 1fr;gap:3px}
+.hand-wide{grid-column:span 2}
+#handFixes{grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid #c9c7bc;padding-top:10px}
+#handForm .actions{justify-content:flex-end}
+@media(max-width:520px){.hand-fields{grid-template-columns:1fr 1fr}#handFixes{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.strip .identity{grid-template-rows:31% 29% 19% 21%}
+.strip .identity .rule,.strip .identity .call{font-size:min(3.2cqw,19px);letter-spacing:-.055em;line-height:1}
+.strip .identity .pair,.strip .identity .estimate{grid-template-columns:1fr 1fr;align-content:start;padding:0 4px;line-height:1}
+.strip .identity .pair{grid-row:2/4}
+.strip .identity .estimate{grid-row:2/4;padding-top:min(2cqw,13px)}
+.strip .identity :is(.pair,.estimate)>span{justify-items:start;text-align:left;font-size:min(1.9cqw,12px);line-height:1}
+#handResult:empty{display:none}
+#handBlank{margin-right:auto}
+
+.column{position:relative;background:#555355}
+.stack.gridded{min-height:0}
+
+.strip.hand .ink-entry{width:100%;height:100%;padding:0 1px;border-right:1px solid #aeb8bf;border-bottom:1px solid #aeb8bf;color:#1446a0;text-transform:uppercase;font:italic 600 min(2.4cqw,16px)/1 "Segoe Print","Comic Sans MS",cursive}
+.strip.hand .ink-entry::placeholder{font:normal min(1.7cqw,11px) Arial;color:#6e8098}
+.strip.hand .ink-pair{display:grid;grid-template-columns:1fr 1fr}
+
+.strip.hand{background:#fffcef;color:#1446a0;grid-template-columns:12% 21% 15% 23% 18% 11%;grid-template-rows:30% 31% 39%}
+.strip.hand>.ink-pair select{appearance:none;background:transparent;border:0;border-right:1px solid #aeb8bf;border-bottom:1px solid #aeb8bf;text-align:center;padding:0;color:inherit;font:bold min(3cqw,17px) cursive;cursor:pointer}
+.strip.hand .ink-pair input,.strip.hand input[type=date]{font-size:min(2cqw,12px)}
+.strip.hand input[type=date]::-webkit-calendar-picker-indicator{display:none}
+.strip.hand [data-field=code]{grid-area:2/1/4/2}
+.strip.hand [data-field=coord]{grid-area:2/2/3/4}
+.strip.hand .hand-route{grid-area:3/2/4/4;display:grid;grid-template-columns:repeat(5,1fr)}
+.strip.hand .hand-route>div{display:grid;grid-template-rows:1fr 1fr}
+.strip.hand .hand-route input{font-size:min(1.95cqw,12px);line-height:1}
+.strip.hand [data-field=level]{grid-area:2/4/4/5;width:65%}
+.strip.hand [data-field=atis]{grid-area:2/4/4/5;width:20%;justify-self:end;text-align:right;padding-bottom:24px;padding-right:2px;font-size:min(2cqw,13px)}
+.strip.hand .ink-grip{grid-area:2/4/4/5;width:15%;margin-left:65%;cursor:grab;color:#8693a3}
+.strip.hand .hand-hours{grid-area:2/5/4/7;display:grid;grid-template-columns:1fr 1fr;grid-auto-rows:1fr}
+.strip.hand .hand-hours>div{display:flex;flex-direction:column;border-right:1px solid #aeb8bf;border-bottom:1px solid #aeb8bf}
+.strip.hand .hand-hours :is(button,input){flex:1;width:100%;font:italic 600 min(1.95cqw,12px)/1 Arial;border:0;color:inherit}
+.strip.hand input:focus,.strip.hand select:focus{background:#e2effa;outline:1px solid #7396c2;outline-offset:-1px}
+
+.strip.hand .hand-hours>div>div{display:flex;flex:1;align-items:stretch}
+.strip.hand .hand-hours>div>div input{flex:1.35}
+.strip.hand .hand-hours button{height:100%;cursor:pointer}
+.strip.hand .hand-hours button:hover{background:#dcebf7}

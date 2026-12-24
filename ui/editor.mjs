@@ -9,7 +9,7 @@ function button(label,action) {
   return b;
 }
 
-export function editor(columns) {
+export function editor(columns,onEqualize) {
   const draft=structuredClone(columns);
   function paint() {
     el("more").disabled=draft.length>=maxColumns;
@@ -72,6 +72,12 @@ export function editor(columns) {
       return panel;
     }));
   }
+  el("equalize").textContent="Réinitialiser les hauteurs";
+  el("equalize").onclick=()=>{
+    for (const bay of draft.flat()) delete bay.slots;
+    onEqualize();
+    el("equalize").textContent="Hauteurs égalisées · enregistrer";
+  };
   el("more").onclick=()=>{draft.push([]);paint();};
   el("reset").onclick=()=>{draft.length=0;paint();};
   paint();
@@ -86,14 +92,21 @@ export function resizeColumn(col,group,weights,onDrag) {
   const slots=h=>Math.max(1,Math.floor((h-header)/pitch));
   const rows=[...col.children];
   function apply() {
-    col.style.gridTemplateRows=types.map((name,i)=>name==="RWY" ?
+    const tracks=types.map((name,i)=>name==="RWY" ?
       "calc(25px + var(--strip-height))" :
-      grid(i) && group[i].slots ? height(group[i].slots)+"px" : "minmax(48px,"+(weights[i] || 1)+"fr)").join(" ");
+      grid(i) && group[i].slots ? height(group[i].slots)+"px" : "minmax(48px,"+(weights[i] || 1)+"fr)");
+    col.dataset.baseTracks=tracks.join("|");
+    col.style.gridTemplateRows=tracks.join(" ");
   }
   apply();
   const initial=rows.map(r=>r.offsetHeight);
   group.forEach((b,i)=>{if(grid(i) && !b.slots) b.slots=slots(initial[i]);});
   apply();
+  function align() {
+    col.dataset.tracks=JSON.stringify(group.map((b,i)=>b.type==="RWY" ? "RWY" : grid(i)?b.slots:0));
+    window.alignBoardColumn(col);
+  }
+  align();
   rows.forEach((row,i)=>{
     let a=i-1;
     while (a>=0 && types[a]==="RWY") a--;
@@ -113,6 +126,7 @@ export function resizeColumn(col,group,weights,onDrag) {
       weights[i]-=delta;
       for (const j of [a,i]) if (grid(j)) group[j].slots=slots(weights[j]);
       apply();
+      align();
     }
     grip.addEventListener("board-resize",event=>{
       adjust(rows.map(r=>r.getBoundingClientRect().height),event.detail*col.clientHeight);

@@ -1,3 +1,4 @@
+import {drawHand} from "./hand.mjs";
 import {highestFiled} from "./board.mjs";
 import {openMenu,historyFor} from "./clearances.mjs";
 import {kind,hours,departureClock,routePoints,wakeCode} from "./board.mjs";
@@ -7,6 +8,7 @@ const labels = {heading:"Cap, point ou texte",code:"Transpondeur",level:"Niveau 
   runway:"Piste",coord:"Coordination",freq:"Fréquence de transfert",rule:"Régime I / V / S",wake:"Turbulence de sillage"};
 
 export function draw(node,s,airports,notes,update,requestSSR) {
+  if (s.hand) return drawHand(node,s,notes,update);
   const type = kind(s,airports);
   const rule = notes.rule || ({I:"I",Y:"I",V:"V",Z:"V",S:"S"}[s.flightRules?.[0]] || "?");
   node.dataset.type=type;
@@ -80,10 +82,14 @@ export function draw(node,s,airports,notes,update,requestSSR) {
   cell(identity,"phase",s.stripState || "EVL");
   cell(identity,"printed",Number.isFinite(s.printed)?hhmm(s.printed):"","Impression UTC");
   choice(identity,"speed","VIT");
-  cell(identity,"pair",[s.departure,s.arrival].join(" "));
+  const pair=cell(identity,"pair");
+  cell(pair,"adep",s.departure);
+  cell(pair,"ades",s.arrival);
   const level=String(s.level || "").replace(/^(FL|F)(?=\d)/i,"").split(/[ /]/)[0];
   const eobt=s.eobt?.replace(":","") || departureClock(s);
-  cell(identity,"estimate",eobt+" "+level,"EOBT UTC · premier niveau de croisière");
+  const estimate=cell(identity,"estimate","","EOBT UTC · premier niveau de croisière");
+  cell(estimate,"eobt",eobt);
+  cell(estimate,"cruise",level);
   cell(identity,"plan",highestFiled(s.filedLevel ?? s.level,s.filedRoute ?? s.route),"Niveau maximal déposé");
   const route = cell(node,"routing");
   const points = cell(route,"points");

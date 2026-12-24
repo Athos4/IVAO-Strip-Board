@@ -1,3 +1,4 @@
+import terminal from "./terminal.mjs";
 import taxiMinutes,{defaultTaxi} from "./taxi.mjs";
 export const inbound = "PENDING INBOUNDS", outbound = "PENDING OUTBOUNDS";
 const legacyDefaults = {
@@ -210,7 +211,7 @@ export function profile(data) {
     procedure:p.procedureType || p.procedure?.type || p.procedure || (p.sid?"SID":p.star?"STAR":""),
     time:Number.isFinite(p.minuteOffset) && Number.isFinite(base)?base+p.minuteOffset*60000:undefined
   }));
-  return {points,takeoff,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround,
+  return {points,takeoff,sampled:origin,sid:data.flight.sid,star:data.flight.star,flightRules,level,aircraft,route,eobt,speed,ground:data.flight.onGround,
     fplRevision:data.flight.flightPlanRevision ?? data.flight.fplRevision,
     fplId:data.flight.flightPlanId ?? data.flight.fplId ?? data.flightPlanId ?? data.fplId};
 }
@@ -239,23 +240,62 @@ export function departureClock(s) {
   return "----";
 }
 
+export function departureEstimate(s) {
+  const clock=String(s.eobt || departureClock(s)).match(/^([01]\d|2[0-3]):?([0-5]\d)Z?$/);
+  if (!clock || !s.departure) return s.takeoff;
+  const reference=[s.sampled,s.time,s.takeoff].find(Number.isFinite) ?? Date.now();
+  const utc=(Number(clock[1])*60+Number(clock[2]))*60000;
+  return Math.round((reference-utc)/86400000)*86400000+utc+(taxiMinutes[s.departure] ?? defaultTaxi)*60000;
+}
+
+function terminalExtras(s,side,fix) {
+  const dep=side==="sid";
+  const airport=dep?s.departure:s.arrival;
+  const routes=terminal[side+airport];
+  if (!routes || !fix) return [];
+  const tokens=new Set([s[side]?.name || s[side],...(s.route || "").toUpperCase().split(/[ /]+/)]);
+  const assigned=routes.filter(([name])=>tokens.has(name));
+  const runway=s[side+"Runway"];
+  const options=(assigned.length?assigned:routes).filter(([,r])=>!runway || !r || r===runway)
+    .map(([, ,route])=>route.split(" ")).filter(a=>a[dep?a.length-1:0]===fix)
+    .map(a=>dep?a.slice(0,-1).reverse():a.slice(1));
+  const common=[];
+  for (const name of options[0] || []) {
+    if (!options.every(a=>a[common.length]===name)) break;
+    common.push({name,procedure:side.toUpperCase()});
+  }
+  return dep?common.reverse():common;
+}
+
 export function routePoints(s,type) {
-  // Keep the trajectory order, including terminal fixes absent from the filed route.
+  const raw=s.points || [];
+  const fixes=raw.filter(p=>p.name!==s.departure && p.name!==s.arrival &&
+    !/^(?:DCT|SID|STAR|TOC|TOD|T\/C|T\/D)$/i.test(p.name));
+  const terminalFlight=type==="A" || type==="D";
+  if (terminalFlight && fixes.length && fixes.length<4) {
+    const sid=terminalExtras(s,"sid",fixes[0].name);
+    const star=terminalExtras(s,"star",fixes.at(-1).name);
+    const known=new Set(fixes.map(p=>p.name));
+    fixes.unshift(...sid.filter(p=>!known.has(p.name)));
+    fixes.push(...star.filter(p=>!known.has(p.name)));
+  }
+  const dep=raw.find(p=>p.name===s.departure)?.time;
+  const takeoff=departureEstimate(s) ?? dep;
+  const base=dep ?? s.takeoff ?? s.sampled;
+  const shift=Number.isFinite(takeoff) && Number.isFinite(base) &&
+    (type==="D" || s.ground===true || base<takeoff) ? takeoff-base : 0;
   const seen=new Map();
-  const fixes=(s.points || []).filter(p=>p.name!==s.departure && p.name!==s.arrival &&
-    !/^(?:DCT|SID|STAR|TOC|TOD|T\/C|T\/D)$/i.test(p.name)).map(p=>{
-      const i=seen.get(p.name) || 0;
-      seen.set(p.name,i+1);
-      return {...p,key:"fix:"+p.name+":"+i};
-    });
-  const points=fixes.reverse();
-  const airport=type==="A"?s.arrival:type==="D"?s.departure:null;
-  if (airport) {
-    const estimate=(s.points || []).find(p=>p.name===airport)?.time;
-    const time=type==="D" ? (s.takeoff ?? estimate) : (estimate ?? (s.label==="ETA"?s.time:undefined));
-    const endpoint={name:airport,key:"airport:"+type+":"+airport,time};
-    if (type==="A") points.unshift(endpoint);
-    else points.push(endpoint);
+  const points=fixes.map(p=>{
+    const i=seen.get(p.name) || 0;
+    seen.set(p.name,i+1);
+    return {...p,key:"fix:"+p.name+":"+i,time:Number.isFinite(p.time)?p.time+shift:undefined};
+  }).reverse();
+  if (terminalFlight) {
+    const arrival=raw.find(p=>p.name===s.arrival)?.time;
+    if (s.arrival && (type==="A" || (fixes.length && points.length<4)))
+      points.unshift({name:s.arrival,key:"airport:A:"+s.arrival,time:Number.isFinite(arrival)?arrival+shift:s.label==="ETA"?s.time:undefined});
+    if (s.departure && (type==="D" || points.length<5))
+      points.push({name:s.departure,key:"airport:D:"+s.departure,time:takeoff});
   }
   return type==="A" ? points.slice(0,5) : points.slice(-5);
 }
@@ -292,8 +332,10 @@ export function stripLifecycle(s,type,previous,now) {
     : type==="A" && Number.isFinite(s.time) && s.time<=now+300000);
   const changed=active && previous?.stripState==="EVL";
   const estimates={...previous?.estimates};
+  const departure=departureEstimate(s);
+  const corrected=Number.isFinite(departure) && estimates["airport:D:"+s.departure]<departure;
   for (const {key,time} of routePoints(s,type)) {
-    if (Number.isFinite(time) && (changed || estimates[key]==null)) estimates[key]=time;
+    if (Number.isFinite(time) && (changed || corrected || estimates[key]==null)) estimates[key]=time;
   }
   const flashUntil=changed ? now+5000 : previous?.flashUntil>now ? previous.flashUntil : 0;
   return {stripState:active?"ACT":"EVL",estimates,flashUntil};
